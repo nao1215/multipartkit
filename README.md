@@ -86,7 +86,7 @@ The API reference is on [HexDocs](https://hexdocs.pm/multipartkit/).
 
 - `filename` returns what the client sent, which can be `../../etc/passwd` or an absolute path. Do not join it onto a server path; name stored files after a hash of their bytes or a generated id.
 - The Content-Type of a part is also what the client sent. Check the bytes with `infer_content_type` or [`mimetype.detect`](https://hexdocs.pm/mimetype/mimetype.html#detect) when it matters.
-- `new_field`, `new_file` and `new_part` reject CR, LF and NUL in names, filenames and header values, so a value from a user cannot add header lines.
+- `new_field`, `new_file` and `new_part` reject CR, LF and NUL in names, filenames and header values, so a value from a user cannot add header lines. `escape_name` writes `"`, CR and LF in a name as `%22`, `%0D` and `%0A`, as browsers do, for a sender that should accept such a name.
 - `new_file` writes a non-ASCII filename as UTF-8 in the quoted `filename` parameter, as browsers do, because RFC 7578 forbids `filename*` in form data. `parse` still reads a `filename*` that another client sends, in UTF-8 or ISO-8859-1, and prefers it to `filename`, as Go and Python do. One it cannot decode is ignored.
 - `encode` returns `InvalidBoundary` when a line of a part starts with `--` and the boundary, which the receiver would take for a delimiter. `encode_form` draws a new boundary instead.
 

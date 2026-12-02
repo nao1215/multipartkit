@@ -47,6 +47,11 @@ pub fn new_field_doc_test() {
   |> should.equal(Error(EmptyFieldName("")))
 }
 
+pub fn escape_name_doc_test() {
+  multipartkit.escape_name("report \"final\".txt")
+  |> should.equal("report %22final%22.txt")
+}
+
 pub fn new_part_doc_test() {
   let assert Ok(part) =
     multipartkit.new_part(headers: [#("Content-Type", "text/plain")], body: <<

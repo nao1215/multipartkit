@@ -173,3 +173,30 @@ pub fn parts_differ_when_header_order_differs_test() {
     )
   should.not_equal(a, b)
 }
+
+pub fn escape_name_percent_encodes_quote_cr_and_lf_test() {
+  multipartkit.escape_name("a\"b\r\nc\\d")
+  |> should.equal("a%22b%0D%0Ac\\d")
+  // A lone CR or LF is escaped too, and other text is left alone.
+  multipartkit.escape_name("x\ry\nz %22 é")
+  |> should.equal("x%0Dy%0Az %22 é")
+}
+
+pub fn escaped_names_build_parts_that_parse_back_unchanged_test() {
+  let name = multipartkit.escape_name("note\r\nX-Injected: 1")
+  let filename = multipartkit.escape_name("say \"hi\".txt")
+  let assert Ok(field) = multipartkit.new_field(name: name, value: "v")
+  let assert Ok(file) =
+    multipartkit.new_file(
+      name: "upload",
+      filename: filename,
+      content_type: "text/plain",
+      body: <<"f":utf8>>,
+    )
+  let #(content_type, body) = multipartkit.encode_form([field, file])
+  let assert Ok([field_part, file_part]) =
+    multipartkit.parse(body, content_type, multipartkit.default_limits)
+  multipartkit.name(field_part) |> should.equal(Some("note%0D%0AX-Injected: 1"))
+  multipartkit.header(field_part, "x-injected") |> should.equal(Error(Nil))
+  multipartkit.filename(file_part) |> should.equal(Some("say %22hi%22.txt"))
+}

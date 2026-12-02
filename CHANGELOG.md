@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `escape_name` writes `"`, CR and LF in a field name or file name as `%22`, `%0D` and `%0A`, as the HTML standard has browsers do, so a name with them can go through `new_field` and `new_file` instead of being rejected.
+
 ### Fixed
 
 - `parse` and `stream.parse` report a header line that is not UTF-8, such as a Shift_JIS or Latin-1 filename, as `InvalidHeader(line:)` holding that line with each invalid byte sequence replaced by U+FFFD. Before, the error held `""` for the whole block, so the caller could not tell which header was bad, and an earlier line with another problem was not reported.

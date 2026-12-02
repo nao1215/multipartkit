@@ -34,6 +34,7 @@ module multipartkit
   fn content_type(Part) -> gleam/option.Option(String)
   fn encode(List(Part), String) -> Result(BitArray, MultipartError)
   fn encode_form(List(Part)) -> #(String, BitArray)
+  fn escape_name(String) -> String
   fn field(List(Part), String) -> Result(String, MultipartError)
   fn fields(List(Part), String) -> List(String)
   fn file(List(Part), String) -> Result(Part, MultipartError)
