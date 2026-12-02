@@ -168,6 +168,42 @@ pub fn new_field(
   new_form_data_part(name, None, [], <<value:utf8>>)
 }
 
+/// Escapes a field name or a file name the way browsers write them in a
+/// `multipart/form-data` body: `"` becomes `%22`, CR `%0D` and LF `%0A`, and
+/// nothing else changes. `new_field` and `new_file` reject CR and LF, so pass
+/// a name through this first to send it as a browser would instead.
+///
+/// The receiver gets the escaped text; the HTML standard defines no step
+/// that turns it back.
+///
+/// ## Examples
+///
+/// ```gleam
+/// escape_name("report \"final\".txt")
+/// // -> "report %22final%22.txt"
+/// ```
+///
+pub fn escape_name(name: String) -> String {
+  let escaped = escape_name_bytes(bit_array.from_string(name), <<>>)
+  // Only ASCII bytes replaced ASCII bytes, so the result is still UTF-8.
+  result.unwrap(bit_array.to_string(escaped), name)
+}
+
+// Works on bytes: CRLF is one grapheme on Erlang, so a grapheme-wise
+// replace of CR would miss it.
+fn escape_name_bytes(remaining: BitArray, acc: BitArray) -> BitArray {
+  case remaining {
+    <<"\"":utf8, rest:bytes>> ->
+      escape_name_bytes(rest, <<acc:bits, "%22":utf8>>)
+    <<"\r":utf8, rest:bytes>> ->
+      escape_name_bytes(rest, <<acc:bits, "%0D":utf8>>)
+    <<"\n":utf8, rest:bytes>> ->
+      escape_name_bytes(rest, <<acc:bits, "%0A":utf8>>)
+    <<byte, rest:bytes>> -> escape_name_bytes(rest, <<acc:bits, byte>>)
+    _ -> acc
+  }
+}
+
 /// Creates a file part for a `multipart/form-data` body.
 ///
 /// The filename is written as UTF-8 in the quoted `filename` parameter, as

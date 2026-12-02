@@ -186,3 +186,38 @@ pub fn parse_no_preceding_crlf_for_first_delimiter_test() {
     multipartkit.parse(body, ct, multipartkit.default_limits)
   multipartkit.body(field_part) |> should.equal(<<"x":utf8>>)
 }
+
+// Browsers follow the HTML standard when they write a form: in a field name
+// or file name, `"` becomes `%22`, CR `%0D` and LF `%0A`. The parser returns
+// those names as written and keeps the part's headers whole, even when the
+// escaped text looks like a header.
+pub fn parse_browser_escaped_names_keeps_them_and_the_headers_test() {
+  let name = "x%0D%0AX-Injected: 1"
+  let filename = "a%22b%0D%0Ac.txt"
+  let body = <<
+    dash:utf8,
+    "Content-Disposition: form-data; name=\"":utf8,
+    name:utf8,
+    "\"\r\n\r\nvalue\r\n":utf8,
+    dash:utf8,
+    "Content-Disposition: form-data; name=\"upload%22\"; filename=\"":utf8,
+    filename:utf8,
+    "\"\r\nContent-Type: text/plain\r\n\r\nfile\r\n":utf8,
+    close:utf8,
+  >>
+  let assert Ok([field_part, file_part]) =
+    multipartkit.parse(body, ct, multipartkit.default_limits)
+
+  multipartkit.name(field_part) |> should.equal(Some(name))
+  multipartkit.headers(field_part)
+  |> should.equal([
+    #("Content-Disposition", "form-data; name=\"" <> name <> "\""),
+  ])
+  multipartkit.header(field_part, "x-injected") |> should.equal(Error(Nil))
+  multipartkit.body(field_part) |> should.equal(<<"value":utf8>>)
+
+  multipartkit.name(file_part) |> should.equal(Some("upload%22"))
+  multipartkit.filename(file_part) |> should.equal(Some(filename))
+  multipartkit.content_type(file_part) |> should.equal(Some("text/plain"))
+  multipartkit.body(file_part) |> should.equal(<<"file":utf8>>)
+}

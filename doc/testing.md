@@ -4,7 +4,11 @@
 
 ## Examples and unit tests
 
-`test/multipartkit/*_test.gleam` checks the parser, the streaming parser, the encoder, the part builders, `Content-Disposition`, limits and queries, one area per file. `test/multipartkit/golden_fixtures_test.gleam` pins the exact bytes of representative messages, and each fixed bug keeps its reproduction in a `regression_*_test.gleam` file or next to the related tests. `test/readme_test.gleam` runs the second README example and the examples in the doc comments. `just examples` builds and runs every program under `examples/`, and `just check-readme` keeps the README quick start equal to `examples/quick_start`.
+`test/multipartkit/*_test.gleam` checks the parser, the streaming parser, the encoder, the part builders, `Content-Disposition`, limits and queries, one area per file. `test/multipartkit/parser_test.gleam` also reads names and file names that a browser escaped as the HTML standard says (`%22`, `%0D`, `%0A`). `test/multipartkit/golden_fixtures_test.gleam` pins the exact bytes of representative messages, and each fixed bug keeps its reproduction in a `regression_*_test.gleam` file or next to the related tests. `test/readme_test.gleam` runs the second README example and the examples in the doc comments. `just examples` builds and runs every program under `examples/`, and `just check-readme` keeps the README quick start equal to `examples/quick_start`.
+
+## Public API
+
+`test/public_api.txt` lists every public type, constructor, constant and function signature, written by `scripts/public_api.py` from `gleam export package-interface`. CI runs `just public-api-check`, which fails when the API no longer matches the file, so a removed function, a changed signature or a new constructor shows up in review. After an intended change, run `just public-api-update` and commit the file.
 
 ## Generated properties
 

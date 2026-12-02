@@ -1,0 +1,64 @@
+// Public API of multipartkit, from `gleam export package-interface`.
+// Regenerate with `python3 scripts/public_api.py update` and review the diff:
+// a removed or changed line breaks callers, and so does a new constructor.
+
+module multipartkit
+  type ContentDisposition
+    ContentDisposition(disposition: String, name: gleam/option.Option(String), filename: gleam/option.Option(String), parameters: List(#(String, String)))
+  type Limits
+    Limits(max_body_bytes: Int, max_part_bytes: Int, max_parts: Int, max_header_bytes: Int)
+  type MultipartError
+    MissingBoundary
+    InvalidContentType(content_type: String)
+    InvalidBoundary(boundary: String)
+    UnsupportedMediaType(media_type: String)
+    InvalidHeader(line: String)
+    InvalidContentDisposition(value: String)
+    InvalidQuotedPair(value: String)
+    UnexpectedEndOfInput
+    BodyTooLarge(limit: Int)
+    PartTooLarge(limit: Int)
+    TooManyParts(limit: Int)
+    HeaderTooLarge(limit: Int)
+    InvalidHeaderName(name: String)
+    InvalidHeaderValue(name: String, value: String)
+    EmptyFieldName(name: String)
+    MissingField(name: String)
+    InvalidUtf8Field(name: String)
+    MissingFile(name: String)
+    DisallowedContentType(content_type: String)
+  type Part
+  const default_limits: Limits
+  fn allowed_content_types(Part, List(String)) -> Result(Part, MultipartError)
+  fn body(Part) -> BitArray
+  fn content_type(Part) -> gleam/option.Option(String)
+  fn encode(List(Part), String) -> Result(BitArray, MultipartError)
+  fn encode_form(List(Part)) -> #(String, BitArray)
+  fn escape_name(String) -> String
+  fn field(List(Part), String) -> Result(String, MultipartError)
+  fn fields(List(Part), String) -> List(String)
+  fn file(List(Part), String) -> Result(Part, MultipartError)
+  fn filename(Part) -> gleam/option.Option(String)
+  fn files(List(Part), String) -> List(Part)
+  fn header(Part, String) -> Result(String, Nil)
+  fn headers(Part) -> List(#(String, String))
+  fn infer_content_type(String, BitArray) -> String
+  fn name(Part) -> gleam/option.Option(String)
+  fn names(List(Part)) -> List(String)
+  fn new_field(name: String, value: String) -> Result(Part, MultipartError)
+  fn new_file(name: String, filename: String, content_type: String, body: BitArray) -> Result(Part, MultipartError)
+  fn new_part(headers: List(#(String, String)), body: BitArray) -> Result(Part, MultipartError)
+  fn parse(BitArray, String, Limits) -> Result(List(Part), MultipartError)
+  fn parse_content_disposition(String) -> Result(ContentDisposition, MultipartError)
+
+module multipartkit/stream
+  type StreamPart
+  fn body(StreamPart) -> gleam/yielder.Yielder(Result(BitArray, multipartkit.MultipartError))
+  fn content_type(StreamPart) -> gleam/option.Option(String)
+  fn drain_body(gleam/yielder.Yielder(Result(BitArray, multipartkit.MultipartError))) -> Result(BitArray, multipartkit.MultipartError)
+  fn encode(gleam/yielder.Yielder(StreamPart), String) -> gleam/yielder.Yielder(Result(BitArray, multipartkit.MultipartError))
+  fn filename(StreamPart) -> gleam/option.Option(String)
+  fn from_part(multipartkit.Part) -> StreamPart
+  fn headers(StreamPart) -> List(#(String, String))
+  fn name(StreamPart) -> gleam/option.Option(String)
+  fn parse(gleam/yielder.Yielder(BitArray), String, multipartkit.Limits) -> Result(gleam/yielder.Yielder(Result(StreamPart, multipartkit.MultipartError)), multipartkit.MultipartError)

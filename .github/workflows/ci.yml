@@ -39,6 +39,8 @@ jobs:
         run: just typecheck
       - name: Lint
         run: just lint
+      - name: Public API snapshot
+        run: just public-api-check
       - name: Check README quick-start snippet matches example
         run: just check-readme
       # After editing any workflow, regenerate actions.lock with
