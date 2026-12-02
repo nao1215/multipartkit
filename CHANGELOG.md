@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-02
+
 ### Added
 
 - `escape_name` writes `"`, CR and LF in a field name or file name as `%22`, `%0D` and `%0A`, as the HTML standard has browsers do, so a name with them can go through `new_field` and `new_file` instead of being rejected.
