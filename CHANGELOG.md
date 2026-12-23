@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- On JavaScript, `escape_name`, `new_field` and `new_file` took time that grew with the square of the length of the name. A name of 256,000 bytes took more than three seconds and now takes less than a tenth of a second.
+- On JavaScript, `new_field` and `new_file` were slow in the same way for a name with a long run of spaces inside it.
+- On JavaScript, a long `filename*` or `name*` took time that grew with the square of its length to decode. `parse_content_disposition` has no limit on the length, and a value of 500,000 bytes took more than 30 seconds. It now takes less than half a second.
+- On JavaScript, `allowed_content_types` took time that grew with the square of the length for a content type with a long run of spaces inside it. 100,000 spaces took seven seconds and now take a few hundredths of a second. The function is also faster for ordinary content types on both targets.
+- On JavaScript, `allowed_content_types` accepted a content type with a combining mark right after the first `;`, such as `"image/png;\u{301}"` for `image/png`. It is now `DisallowedContentType`, as on Erlang and in mimetype. A space with a combining mark at the start of a content type is no longer dropped either.
+- On Erlang, a quoted `filename*` or `name*` with a combining mark right after the first `'`, such as `"UTF-8'\u{301}'a"`, was ignored. It is now decoded, as on JavaScript. One with a third `'` and a combining mark after the second is now ignored on Erlang too.
+
+### Changed
+
+- Requires mimetype 0.29.3 or later. `infer_content_type` now ignores the bits after the last whole byte of a body, so a PNG image with extra bits at the end is `image/png` on Erlang too, where it was `text/plain`. On Erlang, `"a.html#\u{301}x.png"` is now read as `a.html`, as on JavaScript.
+
 ## [0.19.2] - 2026-12-24
 
 ### Fixed

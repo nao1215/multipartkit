@@ -128,10 +128,42 @@ pub fn push(pieces: List(BitArray), piece: BitArray) -> List(BitArray) {
   }
 }
 
-/// Internal: Join the pieces that `push` made.
+/// Internal: Join pieces that are in reverse order.
 pub fn join(pieces: List(BitArray)) -> BitArray {
   case pieces {
     [piece] -> piece
     _ -> bit_array.concat(list.reverse(pieces))
+  }
+}
+
+/// Internal: True on JavaScript for an input of more than 256 bytes. A loop
+/// that appends to a `BitArray` a byte at a time takes quadratic time there,
+/// because each append copies the bytes before it.
+///
+/// On Erlang this is always `False`, which `is_atom` gives for every
+/// `BitArray` at no cost.
+@external(erlang, "erlang", "is_atom")
+pub fn is_long_on_javascript(input: BitArray) -> Bool {
+  bit_array.byte_size(input) > 256
+}
+
+/// Internal: Run `escape` on 64 bytes of `input` after another and join the
+/// results.
+pub fn escape_in_blocks(
+  input: BitArray,
+  escape: fn(BitArray) -> BitArray,
+) -> BitArray {
+  escape_blocks_loop(input, escape, [])
+}
+
+fn escape_blocks_loop(
+  input: BitArray,
+  escape: fn(BitArray) -> BitArray,
+  pieces: List(BitArray),
+) -> BitArray {
+  case input {
+    <<block:bytes-size(64), rest:bytes>> ->
+      escape_blocks_loop(rest, escape, [escape(block), ..pieces])
+    _ -> join([escape(input), ..pieces])
   }
 }

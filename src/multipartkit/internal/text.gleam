@@ -10,76 +10,10 @@ import gleam/bit_array
 import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/set.{type Set}
 import gleam/string
-
-/// Internal: Skip leading optional whitespace (spaces and tabs) per RFC 7230.
-pub fn skip_ows(input: BitArray) -> BitArray {
-  case input {
-    <<" ":utf8, rest:bytes>> | <<"\t":utf8, rest:bytes>> -> skip_ows(rest)
-    _ -> input
-  }
-}
-
-/// Internal: Read a `token` (RFC 7230) from the head of `input` and return
-/// `#(token, rest)`. The token is empty if the head does not start with a
-/// token char.
-pub fn read_token(input: BitArray) -> #(String, BitArray) {
-  read_token_loop(input, input, 0)
-}
-
-fn read_token_loop(
-  start: BitArray,
-  remaining: BitArray,
-  size: Int,
-) -> #(String, BitArray) {
-  case remaining {
-    <<byte, rest:bytes>> ->
-      case is_token_byte(byte) {
-        True -> read_token_loop(start, rest, size + 1)
-        False -> #(take(start, size), remaining)
-      }
-    _ -> #(take(start, size), remaining)
-  }
-}
-
-/// The first `size` bytes of `input`, which end at a character boundary.
-fn take(input: BitArray, size: Int) -> String {
-  bit_array.slice(input, 0, size)
-  |> result.try(bit_array.to_string)
-  |> result.unwrap("")
-}
-
-fn is_token_byte(byte: Int) -> Bool {
-  case byte {
-    // ! # $ % & ' * + - . ^ _ ` | ~
-    0x21 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x2A | 0x2B | 0x2D | 0x2E -> True
-    0x5E | 0x5F | 0x60 | 0x7C | 0x7E -> True
-    _ -> is_alnum(byte)
-  }
-}
-
-fn is_alnum(byte: Int) -> Bool {
-  { byte >= 0x61 && byte <= 0x7A }
-  || { byte >= 0x41 && byte <= 0x5A }
-  || { byte >= 0x30 && byte <= 0x39 }
-}
-
-/// Internal: Why `parse_parameters` failed.
-///
-/// - `QuotedSyntax`: the quoted-string is malformed in a way that is
-///   not a quoted-pair grammar violation (e.g. unterminated, missing
-///   opening quote, or an empty token where one was expected), or a
-///   parameter is malformed or repeated.
-/// - `QuotedPairInvalid`: the input was otherwise a well-formed
-///   quoted-string but contained a `\X` escape whose `X` falls outside
-///   the RFC 7230 §3.2.6 `quoted-pair` grammar
-///   (`HTAB / SP / VCHAR / obs-text`).
-pub type QuotedFault {
-  QuotedSyntax
-  QuotedPairInvalid
-}
 
 /// Read either a token or a quoted-string from the head of `input` and
 /// return `#(value, rest)`, with the quotes and escapes of a quoted-string
@@ -129,6 +63,74 @@ fn is_quotable(byte: Int) -> Bool {
   byte == 0x09 || { byte >= 0x20 && byte != 0x7F }
 }
 
+/// Internal: Skip leading optional whitespace (spaces and tabs) per RFC 7230.
+pub fn skip_ows(input: BitArray) -> BitArray {
+  case input {
+    <<" ":utf8, rest:bytes>> | <<"\t":utf8, rest:bytes>> -> skip_ows(rest)
+    _ -> input
+  }
+}
+
+/// Internal: Read a `token` (RFC 7230) from the head of `input` and return
+/// `#(token, rest)`. The token is empty if the head does not start with a
+/// token char.
+pub fn read_token(input: BitArray) -> #(String, BitArray) {
+  read_token_loop(input, input, 0)
+}
+
+fn read_token_loop(
+  start: BitArray,
+  remaining: BitArray,
+  size: Int,
+) -> #(String, BitArray) {
+  case remaining {
+    <<byte, rest:bytes>> ->
+      case is_token_byte(byte) {
+        True -> read_token_loop(start, rest, size + 1)
+        False -> #(take(start, size), remaining)
+      }
+    _ -> #(take(start, size), remaining)
+  }
+}
+
+/// The first `size` bytes of `input`, which end at a character boundary.
+fn take(input: BitArray, size: Int) -> String {
+  bit_array.slice(input, 0, size)
+  |> result.try(bit_array.to_string)
+  |> result.unwrap("")
+}
+
+fn is_token_byte(byte: Int) -> Bool {
+  case byte {
+    // ! # $ % & ' * + - . ^ _ ` | ~
+    0x21 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x2A | 0x2B | 0x2D | 0x2E -> True
+    0x5E | 0x5F | 0x60 | 0x7C | 0x7E -> True
+    _ -> is_alnum(byte)
+  }
+}
+
+/// Internal: Whether `byte` is an ASCII letter or digit.
+pub fn is_alnum(byte: Int) -> Bool {
+  { byte >= 0x61 && byte <= 0x7A }
+  || { byte >= 0x41 && byte <= 0x5A }
+  || { byte >= 0x30 && byte <= 0x39 }
+}
+
+/// Internal: Why `parse_parameters` failed.
+///
+/// - `QuotedSyntax`: the quoted-string is malformed in a way that is
+///   not a quoted-pair grammar violation (e.g. unterminated, missing
+///   opening quote, or an empty token where one was expected), or a
+///   parameter is malformed or repeated.
+/// - `QuotedPairInvalid`: the input was otherwise a well-formed
+///   quoted-string but contained a `\X` escape whose `X` falls outside
+///   the RFC 7230 §3.2.6 `quoted-pair` grammar
+///   (`HTAB / SP / VCHAR / obs-text`).
+pub type QuotedFault {
+  QuotedSyntax
+  QuotedPairInvalid
+}
+
 /// Internal: Lowercase ASCII A-Z; preserve all other code points. Used in
 /// places where we must avoid Unicode case-folding (e.g., header names per
 /// RFC 7230).
@@ -149,12 +151,118 @@ fn fold_grapheme_ascii(grapheme: String) -> String {
   }
 }
 
+/// Internal: `string.trim` in linear time. Looking at the end first is also
+/// faster on Erlang.
+pub fn trim(text: String) -> String {
+  let text = trim_start(text)
+  case ends_with_whitespace(text) {
+    True -> trim_end(text)
+    False -> text
+  }
+}
+
+fn trim_start(text: String) -> String {
+  case string.compare(text, "!"), string.compare(text, "\u{0080}") {
+    // It starts with a printable ASCII character, the usual case.
+    order.Gt, order.Lt -> text
+    _, _ -> string.trim_start(text)
+  }
+}
+
+/// Whether `text` ends with one of the characters that `string.trim` drops.
+fn ends_with_whitespace(text: String) -> Bool {
+  string.ends_with(text, " ")
+  || string.ends_with(text, "\t")
+  || string.ends_with(text, "\n")
+  || string.ends_with(text, "\u{000B}")
+  || string.ends_with(text, "\f")
+  || string.ends_with(text, "\r")
+  || string.ends_with(text, "\u{0085}")
+  || string.ends_with(text, "\u{200E}")
+  || string.ends_with(text, "\u{200F}")
+  || string.ends_with(text, "\u{2028}")
+  || string.ends_with(text, "\u{2029}")
+}
+
+/// `string.trim_end` on JavaScript reads the rest of a run of spaces at each
+/// space, so this cuts the text at its spaces instead.
+@external(erlang, "string", "trim")
+fn trim_end(text: String) -> String {
+  let text = case string.ends_with(text, " ") {
+    True -> drop_spaces(text, " ")
+    False -> text
+  }
+  let text = case string.ends_with(text, "\t") {
+    True -> drop_spaces(text, "\t")
+    False -> text
+  }
+  case ends_with_whitespace(text) {
+    True -> drop_end_whitespace(text)
+    False -> text
+  }
+}
+
+fn drop_spaces(text: String, space: String) -> String {
+  case string.split_once(text, on: space) {
+    // The usual case, one space at the end.
+    Ok(#(before, "")) -> before
+    Ok(#(before, after)) ->
+      case string.trim_start(after) {
+        "" -> before
+        _ -> drop_last_spaces(text, space)
+      }
+    Error(Nil) -> text
+  }
+}
+
+fn drop_last_spaces(text: String, space: String) -> String {
+  string.split(text, on: space)
+  |> list.reverse
+  |> list.drop_while(string.is_empty)
+  |> list.reverse
+  |> string.join(space)
+}
+
+fn drop_end_whitespace(text: String) -> String {
+  string.to_utf_codepoints(text)
+  |> list.reverse
+  |> list.drop_while(fn(codepoint) {
+    ends_with_whitespace(string.from_utf_codepoints([codepoint]))
+  })
+  |> list.reverse
+  |> string.from_utf_codepoints
+}
+
+/// Internal: True when `rest` starts with a character, such as a combining
+/// mark, that forms one grapheme with the space or separator before it.
+pub fn is_joined(separator: String, rest: String) -> Bool {
+  case string.compare(rest, "\u{0300}") {
+    // No character before the first combining mark joins another one.
+    order.Lt -> False
+    order.Eq | order.Gt -> {
+      // Finding a grapheme takes time for all of the text on JavaScript.
+      let rest = case string.split_once(rest, on: separator) {
+        Ok(#(start, _)) -> start
+        Error(Nil) -> rest
+      }
+      string.first(separator <> rest) != Ok(separator)
+    }
+  }
+}
+
 /// Internal: ASCII case-insensitive equality.
 pub fn equals_ci(left: String, right: String) -> Bool {
   left == right
-  || equal_bytes_ci(bit_array.from_string(left), bit_array.from_string(right))
+  || {
+    let left = bit_array.from_string(left)
+    let right = bit_array.from_string(right)
+    // Changing the case of an ASCII letter does not change the size.
+    bit_array.byte_size(left) == bit_array.byte_size(right)
+    && equal_bytes_ci(left, right)
+  }
 }
 
+/// `left` and `right` have the same size.
 fn equal_bytes_ci(left: BitArray, right: BitArray) -> Bool {
   case left, right {
     <<x, left:bytes>>, <<y, right:bytes>> ->
@@ -162,8 +270,7 @@ fn equal_bytes_ci(left: BitArray, right: BitArray) -> Bool {
         True -> equal_bytes_ci(left, right)
         False -> False
       }
-    <<>>, <<>> -> True
-    _, _ -> False
+    _, _ -> True
   }
 }
 

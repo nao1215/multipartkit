@@ -2,6 +2,7 @@
 //// against the grammar written out from the RFC, so a range check that is
 //// off by one or a missing entry in a long `||` chain fails here.
 
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -49,6 +50,26 @@ pub fn ext_value_accepts_exactly_attr_chars_test() {
     }
     parsed.filename |> should.equal(expected)
   })
+}
+
+pub fn ext_value_reads_exactly_the_hex_digits_after_a_percent_test() {
+  let decode = fn(digits) {
+    let value = "attachment; filename*=\"ISO-8859-1''%" <> digits <> "\""
+    let assert Ok(parsed) = multipartkit.parse_content_disposition(value)
+    parsed.filename
+  }
+  use code <- list.each([0x00E9, 0x3042, ..ascii()])
+  let digit = case code {
+    0x22 -> "\\\""
+    0x5C -> "\\\\"
+    _ -> char(code)
+  }
+  // `int.base_parse` also reads a sign, but not one without a digit.
+  let value = option.from_result(int.base_parse(char(code), 16))
+  assert decode(digit <> "1")
+    == option.map(value, fn(value) { char(value * 16 + 1) })
+  assert decode("4" <> digit)
+    == option.map(value, fn(value) { char(0x40 + value) })
 }
 
 pub fn every_filename_byte_but_cr_lf_nul_round_trips_test() {

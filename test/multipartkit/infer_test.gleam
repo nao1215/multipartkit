@@ -58,3 +58,19 @@ pub fn printable_text_is_text_plain_test() {
   multipartkit.infer_content_type("blob", <<"hello":utf8>>)
   |> should.equal("text/plain")
 }
+
+pub fn bits_after_the_last_whole_byte_are_ignored_test() {
+  // mimetype before 0.29.3 called these text, the first one on Erlang only.
+  assert multipartkit.infer_content_type("blob", <<png:bits, 1:size(3)>>)
+    == "image/png"
+  assert multipartkit.infer_content_type("blob", <<1:size(3)>>)
+    == "application/octet-stream"
+}
+
+pub fn marker_with_a_combining_mark_still_ends_the_file_name_test() {
+  // Erlang read the extension after the `#` or `?` before mimetype 0.29.3.
+  assert multipartkit.infer_content_type("a.html#\u{301}x.png", <<>>)
+    == "text/html"
+  assert multipartkit.infer_content_type("a.html?\u{301}x.png", <<>>)
+    == "text/html"
+}

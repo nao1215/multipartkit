@@ -184,9 +184,16 @@ pub fn new_field(
 /// ```
 ///
 pub fn escape_name(name: String) -> String {
-  let escaped = escape_name_bytes(bit_array.from_string(name), <<>>)
+  let input = bit_array.from_string(name)
+  let escaped = case bytes.is_long_on_javascript(input) {
+    True -> bytes.escape_in_blocks(input, escape_name_bytes(_, <<>>))
+    False -> escape_name_bytes(input, <<>>)
+  }
   // Only ASCII bytes replaced ASCII bytes, so the result is still UTF-8.
-  result.unwrap(bit_array.to_string(escaped), name)
+  case bit_array.to_string(escaped) {
+    Ok(escaped) -> escaped
+    Error(Nil) -> name
+  }
 }
 
 // Works on bytes: CRLF is one grapheme on Erlang, so a grapheme-wise
@@ -257,7 +264,9 @@ fn new_form_data_part(
     }),
   )
   use <- bool.guard(
-    when: string.trim(name) == "",
+    // `string.trim` takes quadratic time on JavaScript when the name has a
+    // long run of spaces before its end.
+    when: string.trim_start(name) == "",
     return: Error(EmptyFieldName(name)),
   )
   let content_disposition = disposition.build_form_data_value(name, filename)
@@ -758,18 +767,52 @@ pub fn allowed_content_types(
 ) -> Result(Part, MultipartError) {
   let actual = option.unwrap(part.content_type, "")
   let media_type = strip_parameters(actual)
-  case
-    list.any(allowed, fn(a) { text.equals_ci(strip_parameters(a), media_type) })
-  {
+  let is_allowed =
+    list.any(allowed, fn(entry) {
+      // Most entries have no parameters, and stripping them is slow.
+      entry == media_type || text.equals_ci(strip_parameters(entry), media_type)
+    })
+  case is_allowed {
     True -> Ok(part)
     False -> Error(DisallowedContentType(actual))
   }
 }
 
 fn strip_parameters(value: String) -> String {
+  let media_type = before_parameters(value, [])
+  let trimmed = text.trim(media_type)
+  case trimmed == media_type {
+    True -> media_type
+    False ->
+      // `text.trim` keeps a space with a combining mark on Erlang only.
+      case
+        text.is_joined(" ", trimmed)
+        && string.contains(media_type, " " <> trimmed)
+      {
+        True -> " " <> trimmed
+        False -> trimmed
+      }
+  }
+}
+
+/// The text before the first `;`. A `;` with a combining mark is another
+/// character, as in mimetype. `string.split_once` skips it on Erlang only.
+/// `skipped` holds the text up to the last one skipped, last piece first.
+fn before_parameters(value: String, skipped: List(String)) -> String {
   case string.split_once(value, on: ";") {
-    Ok(#(media_type, _)) -> string.trim(media_type)
-    Error(Nil) -> string.trim(value)
+    Ok(#(media_type, rest)) ->
+      case text.is_joined(";", rest) {
+        True -> before_parameters(rest, [";", media_type, ..skipped])
+        False -> join_skipped(skipped, media_type)
+      }
+    Error(Nil) -> join_skipped(skipped, value)
+  }
+}
+
+fn join_skipped(skipped: List(String), last: String) -> String {
+  case skipped {
+    [] -> last
+    _ -> string.concat(list.reverse([last, ..skipped]))
   }
 }
 

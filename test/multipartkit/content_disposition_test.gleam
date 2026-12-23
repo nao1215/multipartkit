@@ -1,5 +1,6 @@
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
 import gleeunit/should
 import multipartkit.{InvalidContentDisposition, InvalidQuotedPair}
 
@@ -180,4 +181,55 @@ pub fn quoted_pair_of_a_line_break_is_invalid_test() {
   ])
   assert multipartkit.parse_content_disposition(value)
     == Error(InvalidQuotedPair(value))
+}
+
+pub fn quote_with_a_combining_mark_separates_in_an_extended_value_test() {
+  use #(value, expected) <- list.each([
+    #("UTF-8'\u{301}'a", Some("a")),
+    #("UTF-8'en\u{301}'a", Some("a")),
+    #("UTF-8'en'\u{301}a", None),
+    #("UTF-8'en'\u{301}x'a", None),
+    // `bit_array.to_string` drops U+FEFF at the start on JavaScript.
+    #("UTF-8''\u{FEFF}a", None),
+    #("UTF-8'en", None),
+    #("UTF-8", None),
+  ])
+  let assert Ok(parsed) =
+    multipartkit.parse_content_disposition(
+      "form-data; filename*=\"" <> value <> "\"",
+    )
+  assert parsed.filename == expected
+}
+
+pub fn long_extended_value_is_decoded_like_a_short_one_test() {
+  // On JavaScript values of more than 256 bytes are decoded 64 at a time, and a `%` with
+  // its two digits may start at the end of a block.
+  use size <- list.each(list.repeat(Nil, 330) |> list.index_map(fn(_, i) { i }))
+  let text = string.repeat("x", size)
+  use #(end, expected) <- list.each([
+    #("%41%42c", Some(text <> "ABc")),
+    #("%e2%82%ac", Some(text <> "€")),
+    #("%", None),
+    #("%4", None),
+    #("%%41", None),
+    #("%4%41", None),
+    #("%41 ", None),
+  ])
+  let value = "form-data; filename*=\"UTF-8''" <> text <> end <> "\""
+  let assert Ok(parsed) = multipartkit.parse_content_disposition(value)
+  assert parsed.filename == expected
+}
+
+pub fn charset_of_an_extended_value_must_match_as_a_whole_test() {
+  use charset <- list.each([
+    "",
+    "UTF",
+    "UTF-",
+    "UTF-88",
+    "ISO-8859-",
+    "ISO-8859-15",
+  ])
+  let value = "form-data; filename=b; filename*=" <> charset <> "''a"
+  let assert Ok(parsed) = multipartkit.parse_content_disposition(value)
+  assert parsed.filename == Some("b")
 }
