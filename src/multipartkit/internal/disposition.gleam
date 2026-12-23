@@ -36,7 +36,10 @@ pub fn decode_extended_value(input: String) -> Result(String, Nil) {
   let input = bit_array.from_string(input)
   use #(charset, input) <- result.try(split_at_quote(input, input, 0))
   use #(_language, input) <- result.try(split_at_quote(input, input, 0))
-  use bytes <- result.try(percent_decode(input, <<>>))
+  use bytes <- result.try(case bytes.is_long_on_javascript(input) {
+    True -> percent_decode_blocks(input, [])
+    False -> percent_decode(input, <<>>)
+  })
   use decoded <- result.try(
     case
       text.equal_bytes_ci(charset, <<"utf-8":utf8>>),
@@ -82,6 +85,29 @@ fn code_point_to_string(byte: Int) -> String {
   case string.utf_codepoint(byte) {
     Ok(codepoint) -> string.from_utf_codepoints([codepoint])
     Error(Nil) -> ""
+  }
+}
+
+/// Decodes 64 bytes or a little less at a time, so that a `%` and its digits
+/// are in the same block.
+fn percent_decode_blocks(
+  input: BitArray,
+  pieces: List(BitArray),
+) -> Result(BitArray, Nil) {
+  let size = case input {
+    <<_:bytes-size(62), "%":utf8, _:bytes>> -> 62
+    <<_:bytes-size(63), "%":utf8, _:bytes>> -> 63
+    _ -> 64
+  }
+  case input {
+    <<block:bytes-size(size), rest:bytes>> ->
+      case percent_decode(block, <<>>) {
+        Ok(piece) -> percent_decode_blocks(rest, [piece, ..pieces])
+        Error(Nil) -> Error(Nil)
+      }
+    _ ->
+      percent_decode(input, <<>>)
+      |> result.map(fn(piece) { bytes.join([piece, ..pieces]) })
   }
 }
 

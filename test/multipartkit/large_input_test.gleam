@@ -129,6 +129,24 @@ pub fn new_file_with_a_long_filename_takes_linear_time_test() {
   assert { multipartkit.filename(file) == Some(filename) }
 }
 
+pub fn long_extended_filename_is_decoded_in_linear_time_test() {
+  use <- assert_takes_less_than_five_seconds
+  use #(encoded, decoded) <- list.each([
+    #("UTF-8''" <> string.repeat("x", 500_000), string.repeat("x", 500_000)),
+    #(
+      "UTF-8''" <> string.repeat("%e2%82%aca", 100_000),
+      string.repeat("€a", 100_000),
+    ),
+    #(
+      "ISO-8859-1''" <> string.repeat("%e9ab", 100_000),
+      string.repeat("éab", 100_000),
+    ),
+  ])
+  let value = "form-data; filename*=" <> encoded
+  let assert Ok(parsed) = multipartkit.parse_content_disposition(value)
+  assert { parsed.filename == Some(decoded) }
+}
+
 // Chunks ----------------------------------------------------------------------
 
 pub fn stream_part_body_in_many_chunks_test() {

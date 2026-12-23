@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - On JavaScript, `escape_name`, `new_field` and `new_file` took time that grew with the square of the length of the name. A name of 256,000 bytes took more than three seconds and now takes about a tenth of a second.
 - On JavaScript, `new_field` and `new_file` were slow in the same way for a name with a long run of spaces inside it.
+- On JavaScript, a long `filename*` or `name*` took time that grew with the square of its length to decode. `parse_content_disposition` has no limit on the length, and a value of 500,000 bytes took more than ten seconds.
 - On JavaScript, `allowed_content_types` accepted a content type with a combining mark right after the first `;`, such as `"image/png;\u{301}"` for `image/png`. It is now `DisallowedContentType`, as on Erlang and in mimetype. A space with a combining mark at the start of a content type is no longer dropped either.
 - On Erlang, a quoted `filename*` or `name*` with a combining mark right after the first `'`, such as `"UTF-8'\u{301}'a"`, was ignored. It is now decoded, as on JavaScript. One with a third `'` and a combining mark after the second is now ignored on Erlang too.
 
