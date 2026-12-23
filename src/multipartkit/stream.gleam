@@ -110,6 +110,7 @@ pub fn parse(
   let initial =
     State(
       buffer: <<>>,
+      cursor: 0,
       chunks:,
       bytes_pulled: 0,
       pattern: scan.dash_pattern(boundary),
@@ -225,8 +226,9 @@ const body_chunk_size: Int = 65_536
 
 type State {
   State(
-    // Bytes pulled but not yet consumed.
+    // Bytes pulled but not yet consumed, and the read position in them.
     buffer: BitArray,
+    cursor: Int,
     chunks: Yielder(BitArray),
     bytes_pulled: Int,
     pattern: BitArray,
@@ -271,7 +273,7 @@ fn step_find_first(
         Error(error) -> halt_with(state, error)
       }
     scan.Found(_, scan.Delimiter(after)) ->
-      step_produce_next(State(..drop_consumed(state, after), started: True))
+      step_produce_next(State(..state, started: True, cursor: after))
     scan.Incomplete(_) -> pull_then(state, step_find_first)
   }
 }
@@ -335,13 +337,13 @@ fn pull_chunk(state: State) -> Result(State, Nil) {
 }
 
 fn parse_one_part(state: State) -> PartOutcome {
-  case bytes.find_blank_line(state.buffer, 0) {
+  case bytes.find_blank_line(state.buffer, state.cursor) {
     // Without a blank line yet, fail once the buffered headers are already
     // over the limit instead of pulling the whole body, as
     // multipartkit.parse does for a header block that never ends.
     Error(Nil) -> {
       let limit = state.limits.max_header_bytes
-      case bit_array.byte_size(state.buffer) > limit {
+      case bit_array.byte_size(state.buffer) - state.cursor > limit {
         True -> Failed(HeaderTooLarge(limit))
         False -> NeedMore
       }
@@ -349,10 +351,16 @@ fn parse_one_part(state: State) -> PartOutcome {
     Ok(#(blank_at, body_start)) -> {
       let limit = state.limits.max_header_bytes
       use <- bool.guard(
-        when: body_start > limit,
+        when: body_start - state.cursor > limit,
         return: Failed(HeaderTooLarge(limit)),
       )
-      case parse_part_headers(bytes.slice_or_empty(state.buffer, 0, blank_at)) {
+      let block =
+        bytes.slice_or_empty(
+          state.buffer,
+          state.cursor,
+          blank_at - state.cursor,
+        )
+      case parse_part_headers(block) {
         Error(error) -> Failed(error)
         Ok(head) -> parse_body(state, body_start, head)
       }
@@ -393,7 +401,7 @@ fn parse_body(state: State, body_start: Int, head: Part) -> PartOutcome {
         scan.Closing ->
           case drain_epilogue(next) {
             Error(error) -> Failed(error)
-            Ok(Nil) -> PartReady(part, State(..next, buffer: <<>>, done: True))
+            Ok(Nil) -> PartReady(part, State(..next, done: True))
           }
       }
     }
@@ -433,7 +441,7 @@ fn drain_loop(
 /// Drops the consumed bytes from the front of the buffer, so memory is
 /// bounded by the current part.
 fn drop_consumed(state: State, size: Int) -> State {
-  State(..state, buffer: bytes.drop(state.buffer, size))
+  State(..state, buffer: bytes.drop(state.buffer, size), cursor: 0)
 }
 
 fn chunk_body(body: BitArray) -> Yielder(Result(BitArray, MultipartError)) {

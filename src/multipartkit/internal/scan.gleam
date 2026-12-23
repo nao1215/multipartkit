@@ -98,20 +98,20 @@ type LineRest {
 fn read_line_rest(buffer: BitArray, at: Int) -> LineRest {
   // RFC 2046 §5.1.1: close-delimiter := delimiter "--". The `--` comes right
   // after the boundary, and transport-padding := *LWSP-char only after that.
-  case bytes.drop(buffer, at) {
-    <<"--":utf8, _:bytes>> -> Complete(Closing)
-    <<"-":utf8>> -> Unfinished
-    _ -> read_line_ending(buffer, skip_lwsp(buffer, at))
+  case bit_array.slice(buffer, at, 2), bit_array.slice(buffer, at, 1) {
+    Ok(<<"--":utf8>>), _ -> Complete(Closing)
+    Error(Nil), Ok(<<"-":utf8>>) -> Unfinished
+    _, _ -> read_line_ending(buffer, skip_lwsp(buffer, at))
   }
 }
 
 fn read_line_ending(buffer: BitArray, at: Int) -> LineRest {
-  case bytes.drop(buffer, at) {
-    <<"\r\n":utf8, _:bytes>> -> Complete(Delimiter(at + 2))
-    <<"\n":utf8, _:bytes>> -> Complete(Delimiter(at + 1))
+  case bit_array.slice(buffer, at, 2), bit_array.slice(buffer, at, 1) {
+    Ok(<<"\r\n":utf8>>), _ -> Complete(Delimiter(at + 2))
+    _, Ok(<<"\n":utf8>>) -> Complete(Delimiter(at + 1))
     // A CR at the end may still be followed by LF.
-    <<>> | <<"\r":utf8>> -> Unfinished
-    _ -> NotDelimiter
+    Error(Nil), Ok(<<"\r":utf8>>) | _, Error(Nil) -> Unfinished
+    _, _ -> NotDelimiter
   }
 }
 

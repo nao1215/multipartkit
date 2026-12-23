@@ -76,10 +76,10 @@ pub fn find_blank_line(
   buffer: BitArray,
   from: Int,
 ) -> Result(#(Int, Int), Nil) {
-  case drop(buffer, from) {
-    <<"\r\n":utf8, _:bytes>> -> Ok(#(from, from + 2))
-    <<"\n":utf8, _:bytes>> -> Ok(#(from, from + 1))
-    _ ->
+  case bit_array.slice(buffer, from, 2), bit_array.slice(buffer, from, 1) {
+    Ok(<<"\r\n":utf8>>), _ -> Ok(#(from, from + 2))
+    _, Ok(<<"\n":utf8>>) -> Ok(#(from, from + 1))
+    _, _ ->
       case find_index(buffer, <<"\n":utf8>>, from) {
         Error(Nil) -> Error(Nil)
         Ok(at) -> find_blank_line(buffer, at + 1)
