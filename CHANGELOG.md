@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- On JavaScript, `parse` and `stream.parse` threw a `RangeError` for a header name longer than about 9,000 bytes, which the default limits allow, and `new_part` did from about 7,800 bytes. They now read or reject the name as on Erlang.
+- On JavaScript, `stream.parse` threw a `RangeError` when one part arrived in more than about 2,500 chunks or the preamble in more than about 1,900. The number of chunks no longer matters.
+- On JavaScript, `parse` threw a `RangeError` for a body with more than about 1,250 parts when `max_parts` was raised to allow them. It now returns the parts.
+- On JavaScript, the memory used to read a `Content-Disposition` or `Content-Type` grew much faster than its length, and 4,000 parameters took 1.3 GB. It now grows in proportion to the length, and 16,000 parameters take less than 200 MB.
+
 ## [0.19.0] - 2026-12-02
 
 ### Added

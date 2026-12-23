@@ -261,6 +261,9 @@ fn step(
   }
 }
 
+// This and `step_produce_next` run once per chunk, and call only themselves,
+// in tail position. A call through another function is not turned into a loop
+// on JavaScript, and thousands of chunks would overflow the stack.
 fn step_find_first(
   state: State,
 ) -> yielder.Step(Result(StreamPart, MultipartError), State) {
@@ -274,7 +277,11 @@ fn step_find_first(
       }
     scan.Found(_, scan.Delimiter(after)) ->
       step_produce_next(State(..state, started: True, cursor: after))
-    scan.Incomplete(_) -> pull_then(state, step_find_first)
+    scan.Incomplete(_) ->
+      case pull_chunk(state) {
+        Ok(next) -> step_find_first(next)
+        Error(error) -> halt_with(state, error)
+      }
   }
 }
 
@@ -284,21 +291,11 @@ fn step_produce_next(
   case parse_one_part(state) {
     PartReady(part, next) -> yielder.Next(Ok(part), next)
     Failed(error) -> halt_with(state, error)
-    NeedMore -> pull_then(state, step_produce_next)
-  }
-}
-
-fn pull_then(
-  state: State,
-  continue: fn(State) -> yielder.Step(Result(StreamPart, MultipartError), State),
-) -> yielder.Step(Result(StreamPart, MultipartError), State) {
-  use <- bool.guard(
-    when: state.over_limit,
-    return: halt_with(state, BodyTooLarge(state.limits.max_body_bytes)),
-  )
-  case pull_chunk(state) {
-    Ok(next) -> continue(next)
-    Error(Nil) -> halt_with(state, UnexpectedEndOfInput)
+    NeedMore ->
+      case pull_chunk(state) {
+        Ok(next) -> step_produce_next(next)
+        Error(error) -> halt_with(state, error)
+      }
   }
 }
 
@@ -309,11 +306,14 @@ fn halt_with(
   yielder.Next(Error(error), State(..state, done: True))
 }
 
-fn pull_chunk(state: State) -> Result(State, Nil) {
+/// Adds the next chunk to the buffer. Fails with the error for needing a
+/// byte past the end of the input or past max_body_bytes.
+fn pull_chunk(state: State) -> Result(State, MultipartError) {
+  let limit = state.limits.max_body_bytes
+  use <- bool.guard(when: state.over_limit, return: Error(BodyTooLarge(limit)))
   case yielder.step(state.chunks) {
-    yielder.Done -> Error(Nil)
+    yielder.Done -> Error(UnexpectedEndOfInput)
     yielder.Next(chunk, rest) -> {
-      let limit = state.limits.max_body_bytes
       let pulled = state.bytes_pulled + bit_array.byte_size(chunk)
       // Keep only the bytes up to the limit, so that a problem before it is
       // still found, whichever chunk the limit falls in.

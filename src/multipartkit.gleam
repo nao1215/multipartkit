@@ -514,6 +514,23 @@ fn parse_loop(
   parts: List(Part),
   count: Int,
 ) -> Result(List(Part), MultipartError) {
+  // No `use` here: the recursive call must stay a tail call, or a body with
+  // thousands of parts overflows the stack on JavaScript.
+  case parse_one_part(input, cursor, count) {
+    Error(error) -> Error(error)
+    Ok(#(part, scan.Closing)) -> finish(input, list.reverse([part, ..parts]))
+    Ok(#(part, scan.Delimiter(after))) ->
+      parse_loop(input, after, [part, ..parts], count + 1)
+  }
+}
+
+/// Parses the part whose headers start at `cursor`, after `count` others, and
+/// returns it with the delimiter that ends it.
+fn parse_one_part(
+  input: Input,
+  cursor: Int,
+  count: Int,
+) -> Result(#(Part, scan.DelimiterKind), MultipartError) {
   let Input(body:, limits:, ..) = input
   use #(blank_at, body_start) <- result.try(
     bytes.find_blank_line(body, cursor)
@@ -548,14 +565,8 @@ fn parse_loop(
         when: count + 1 > limits.max_parts,
         return: Error(TooManyParts(limits.max_parts)),
       )
-      let parts = [
-        Part(..head, body: bytes.slice_or_empty(body, body_start, size)),
-        ..parts
-      ]
-      case kind {
-        scan.Closing -> finish(input, list.reverse(parts))
-        scan.Delimiter(after) -> parse_loop(input, after, parts, count + 1)
-      }
+      let body = bytes.slice_or_empty(body, body_start, size)
+      Ok(#(Part(..head, body:), kind))
     }
   }
 }
@@ -614,7 +625,7 @@ pub fn parse_content_disposition(
   value: String,
 ) -> Result(ContentDisposition, MultipartError) {
   let invalid = InvalidContentDisposition(value)
-  case text.read_token(text.skip_ows(value)) {
+  case text.read_token(text.skip_ows(string.to_graphemes(value))) {
     #("", _) -> Error(invalid)
     #(token, rest) -> {
       use parameters <- result.try(
