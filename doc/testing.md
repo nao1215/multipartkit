@@ -12,7 +12,7 @@
 
 ## Generated properties
 
-`test/multipartkit_metamon_test.gleam` uses metamon: an encoded form parses back to the same fields, files, filenames and content types, field order and duplicates survive, and names or filenames with CR / LF / NUL are rejected.
+`test/multipartkit_metamon_test.gleam` uses metamon: an encoded form parses back to the same fields, files, filenames and content types, field order and duplicates survive, and names or filenames with CR / LF / NUL are rejected. Header values, names and filenames made of characters that join their neighbours into one grapheme, such as combining marks and flag letters, come back unchanged.
 
 ## Differential testing
 
@@ -24,7 +24,7 @@
 
 ## Large input
 
-`test/multipartkit/large_input_test.gleam` gives the parsers a header name near the default limit, a body in 20,000 chunks, 50,000 parts and 20,000 parameters. On JavaScript a recursive call that is not a tail call overflows the stack on such input.
+`test/multipartkit/large_input_test.gleam` gives the parsers a header name near the default limit, a body in 20,000 chunks, 50,000 parts and 20,000 parameters. On JavaScript a recursive call that is not a tail call overflows the stack on such input. It also gives `stream.parse` a preamble, headers, a body and padding in 100,000 to 400,000 chunks of one byte, and a parser that reads everything again at each chunk does not finish within the time limit of a test on Erlang.
 
 ## Nightly runs
 
@@ -38,7 +38,7 @@
 
 `gleam run -m metamon/mutation` changes one operator, `!` or boolean literal in a module under `src/` at a time and runs `gleam test --target erlang` on each change. `.github/workflows/mutation.yml` mutates the modules a pull request or push changes and fails on a survivor that `doc/mutation/baseline.json` does not list; the weekly run mutates every module. `just mutation` runs it locally and `just mutation-record` records a new baseline.
 
-The first run (2026-11-27) scored 84.2% (186 killed, 35 lived). Tests were then added for the first and last lead byte of each UTF-8 range and the lowest and highest continuation byte in a header line that is not UTF-8, every ASCII character in a header name and in an unquoted parameter value, a non-ASCII character in `filename*`, a dash-boundary inside a body line, the carry that `stream.encode` keeps between body chunks, and the header and part limits at exactly the limit for unfinished input and in `stream.parse`, and the score rose to 93.2% (206 killed, 15 lived). On 2026-12-23 the code behind 12 of the 15 survivors was removed: bounds checks that slicing already makes, and the offset after the closing delimiter, which neither parser read. The baseline is one full local run of that code, and it scored 98.2% (162 killed, 3 lived). The 3 survivors left are in `check_line_starts` and its helper `last_newline`, and give the same result:
+The first run (2026-11-27) scored 84.2% (186 killed, 35 lived). Tests were then added for the first and last lead byte of each UTF-8 range and the lowest and highest continuation byte in a header line that is not UTF-8, every ASCII character in a header name and in an unquoted parameter value, a non-ASCII character in `filename*`, a dash-boundary inside a body line, the carry that `stream.encode` keeps between body chunks, and the header and part limits at exactly the limit for unfinished input and in `stream.parse`, and the score rose to 93.2% (206 killed, 15 lived). On 2026-12-23 the code behind 12 of the 15 survivors was removed: bounds checks that slicing already makes, and the offset after the closing delimiter, which neither parser read. That code scored 98.2% (162 killed, 3 lived). The baseline is one full local run after the stream parser was changed to read each chunk once, on 2026-12-24, and it scored 98.4% (188 killed, 3 lived). The 3 survivors left are in `check_line_starts` and its helper `last_newline`, and give the same result:
 
 - Starting the newline search one byte past the end.
 - Checking a last line as long as the boundary. It equals the boundary and was rejected already, or it is no prefix of it.
@@ -48,11 +48,11 @@ The first run (2026-11-27) scored 84.2% (186 killed, 35 lived). Tests were then 
 | Module | Killed | Lived | Timed out | Score |
 |---|---:|---:|---:|---:|
 | `multipartkit` | 25 | 0 | 0 | 100.0% |
-| `multipartkit/internal/bytes` | 9 | 0 | 0 | 100.0% |
+| `multipartkit/internal/bytes` | 10 | 0 | 0 | 100.0% |
 | `multipartkit/internal/disposition` | 18 | 0 | 0 | 100.0% |
-| `multipartkit/internal/headers` | 32 | 0 | 0 | 100.0% |
-| `multipartkit/internal/scan` | 23 | 3 | 0 | 88.5% |
-| `multipartkit/internal/text` | 27 | 0 | 0 | 100.0% |
+| `multipartkit/internal/headers` | 37 | 0 | 0 | 100.0% |
+| `multipartkit/internal/scan` | 28 | 3 | 0 | 90.3% |
+| `multipartkit/internal/text` | 42 | 0 | 0 | 100.0% |
 | `multipartkit/stream` | 28 | 0 | 0 | 100.0% |
-| all | 162 | 3 | 0 | 98.2% |
+| all | 188 | 3 | 0 | 98.4% |
 <!-- mutation:end -->
