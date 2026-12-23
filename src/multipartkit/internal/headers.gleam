@@ -166,9 +166,28 @@ fn all_ftext(name: BitArray) -> Bool {
 /// both ends of a header value. `string.trim` would also strip Unicode
 /// whitespace.
 pub fn trim_ows(value: String) -> String {
-  // Reversing keeps this linear, and needs no recursion that is not a tail
-  // call on JavaScript.
-  value |> skip_ows |> string.reverse |> skip_ows |> string.reverse
+  let value = skip_ows(value)
+  case string.ends_with(value, " ") || string.ends_with(value, "\t") {
+    True -> {
+      let bytes = bit_array.from_string(value)
+      bytes.slice_or_empty(bytes, 0, end_of_text(bytes, 0, 0))
+      |> bit_array.to_string
+      |> result.unwrap("")
+    }
+    False -> value
+  }
+}
+
+/// The offset after the last byte that is no space or tab. This reads bytes
+/// because the graphemes of a reversed string are not always the reversed
+/// graphemes, and a space can join the character before it.
+fn end_of_text(remaining: BitArray, at: Int, end: Int) -> Int {
+  case remaining {
+    <<" ":utf8, rest:bytes>> | <<"\t":utf8, rest:bytes>> ->
+      end_of_text(rest, at + 1, end)
+    <<_, rest:bytes>> -> end_of_text(rest, at + 1, at + 1)
+    _ -> end
+  }
 }
 
 fn skip_ows(value: String) -> String {
