@@ -34,6 +34,19 @@ fn find_index_loop(
   }
 }
 
+/// Internal: The offset of the first LF at or after byte offset `from`.
+pub fn find_newline(buffer: BitArray, from: Int) -> Result(Int, Nil) {
+  find_newline_loop(skip(buffer, from), from)
+}
+
+fn find_newline_loop(remaining: BitArray, at: Int) -> Result(Int, Nil) {
+  case remaining {
+    <<"\n":utf8, _:bits>> -> Ok(at)
+    <<_, rest:bits>> -> find_newline_loop(rest, at + 1)
+    _ -> Error(Nil)
+  }
+}
+
 /// Internal: Slice a sub-range out of `buffer` and return `<<>>` on out-of-range
 /// rather than `Result(_, Nil)`. Callers must validate ranges separately if
 /// they need to distinguish empty-by-design from empty-by-out-of-range.
@@ -44,6 +57,15 @@ pub fn slice_or_empty(buffer: BitArray, at: Int, length: Int) -> BitArray {
 /// Internal: Return the slice of `buffer` from byte offset `from` to the end.
 pub fn drop(buffer: BitArray, from: Int) -> BitArray {
   slice_or_empty(buffer, from, bit_array.byte_size(buffer) - from)
+}
+
+/// Internal: Everything after the first `size` bytes of `buffer`, with the
+/// bits of a last byte that is not whole.
+pub fn skip(buffer: BitArray, size: Int) -> BitArray {
+  case buffer {
+    <<_:bytes-size(size), rest:bits>> -> rest
+    _ -> <<>>
+  }
 }
 
 /// Internal: True when the last byte of `buffer` is CR.
@@ -80,7 +102,7 @@ pub fn find_blank_line(
     Ok(<<"\r\n":utf8>>), _ -> Ok(#(from, from + 2))
     _, Ok(<<"\n":utf8>>) -> Ok(#(from, from + 1))
     _, _ ->
-      case find_index(buffer, <<"\n":utf8>>, from) {
+      case find_newline(buffer, from) {
         Error(Nil) -> Error(Nil)
         Ok(at) -> find_blank_line(buffer, at + 1)
       }

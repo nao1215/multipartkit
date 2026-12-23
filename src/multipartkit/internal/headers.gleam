@@ -46,7 +46,7 @@ fn split_lines(
   from: Int,
   lines: List(BitArray),
 ) -> List(BitArray) {
-  case bytes.find_index(block, <<"\n":utf8>>, from) {
+  case bytes.find_newline(block, from) {
     Error(Nil) ->
       case bytes.drop(block, from) {
         <<>> -> list.reverse(lines)
@@ -131,14 +131,27 @@ fn add_line(
       Ok([#(name, value <> line), ..rest])
     " " <> _, [] | "\t" <> _, [] -> Error(Nil)
     _, _ ->
-      case string.split_once(line, on: ":") {
-        Ok(#(name, value)) ->
-          case is_valid_name(name) {
-            True -> Ok([#(name, value), ..headers])
-            False -> Error(Nil)
-          }
+      case split_name(bit_array.from_string(line)) {
+        Ok(header) -> Ok([header, ..headers])
         Error(Nil) -> Error(Nil)
       }
+  }
+}
+
+/// Split a line at its first `:`. This works on bytes, because on Erlang
+/// `string.split_once` does not find a `:` that a combining mark joins.
+fn split_name(line: BitArray) -> Result(#(String, String), Nil) {
+  let size = name_size(line, 0)
+  case size, bit_array.slice(line, size, 1) {
+    0, _ -> Error(Nil)
+    _, Ok(<<":":utf8>>) -> {
+      use name <- result.try(
+        bit_array.to_string(bytes.slice_or_empty(line, 0, size)),
+      )
+      use value <- result.map(bit_array.to_string(bytes.drop(line, size + 1)))
+      #(name, value)
+    }
+    _, _ -> Error(Nil)
   }
 }
 
@@ -146,19 +159,21 @@ fn add_line(
 /// printable ASCII characters other than `:` (RFC 5322 §3.6.8 `ftext`), so
 /// no spaces, tabs or control characters.
 pub fn is_valid_name(name: String) -> Bool {
-  name != "" && all_ftext(bit_array.from_string(name))
+  let name = bit_array.from_string(name)
+  name != <<>> && name_size(name, 0) == bit_array.byte_size(name)
 }
 
-fn all_ftext(name: BitArray) -> Bool {
-  case name {
+/// The number of `ftext` bytes at the start of `line`, plus `size`.
+fn name_size(line: BitArray, size: Int) -> Int {
+  case line {
     // A plain `case`: a call after `&&` is not a tail call on JavaScript, and
     // a long name would overflow the stack.
     <<byte, rest:bytes>> ->
       case byte >= 33 && byte <= 126 && byte != 58 {
-        True -> all_ftext(rest)
-        False -> False
+        True -> name_size(rest, size + 1)
+        False -> size
       }
-    _ -> True
+    _ -> size
   }
 }
 
