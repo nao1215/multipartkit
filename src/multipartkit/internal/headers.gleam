@@ -6,7 +6,6 @@ import gleam/list
 import gleam/result
 import gleam/string
 import multipartkit/internal/bytes
-import multipartkit/internal/text
 
 /// Internal: Split a header block (CRLF or LF terminated lines) into
 /// `#(name, value)` pairs, with the values trimmed.
@@ -152,8 +151,13 @@ pub fn is_valid_name(name: String) -> Bool {
 
 fn all_ftext(name: BitArray) -> Bool {
   case name {
+    // A plain `case`: a call after `&&` is not a tail call on JavaScript, and
+    // a long name would overflow the stack.
     <<byte, rest:bytes>> ->
-      byte >= 33 && byte <= 126 && byte != 58 && all_ftext(rest)
+      case byte >= 33 && byte <= 126 && byte != 58 {
+        True -> all_ftext(rest)
+        False -> False
+      }
     _ -> True
   }
 }
@@ -164,7 +168,25 @@ fn all_ftext(name: BitArray) -> Bool {
 pub fn trim_ows(value: String) -> String {
   // Reversing keeps this linear, and needs no recursion that is not a tail
   // call on JavaScript.
-  value |> text.skip_ows |> string.reverse |> text.skip_ows |> string.reverse
+  value |> skip_ows |> string.reverse |> skip_ows |> string.reverse
+}
+
+fn skip_ows(value: String) -> String {
+  case value {
+    " " <> rest | "\t" <> rest ->
+      case rest {
+        "" | " " <> _ | "\t" <> _ -> skip_ows(rest)
+        // A combining mark may join the last space, which is then kept.
+        // `pop_grapheme` reads the whole rest on JavaScript, so it is called
+        // only here, once.
+        _ ->
+          case string.pop_grapheme(value) {
+            Ok(#(" ", rest)) | Ok(#("\t", rest)) -> rest
+            _ -> value
+          }
+      }
+    _ -> value
+  }
 }
 
 /// Internal: Write headers as `name: value` lines, each ending in CRLF.

@@ -4,7 +4,9 @@ import gleam/option.{Some}
 import gleam/result
 import gleam/yielder
 import gleeunit/should
-import multipartkit.{BodyTooLarge, HeaderTooLarge, PartTooLarge, TooManyParts}
+import multipartkit.{
+  BodyTooLarge, HeaderTooLarge, PartTooLarge, TooManyParts, UnexpectedEndOfInput,
+}
 import multipartkit/stream
 
 const ct = "multipart/form-data; boundary=B"
@@ -189,4 +191,16 @@ pub fn stream_reads_a_later_chunk_up_to_the_body_limit_test() {
       limits,
     )
     == [Error(BodyTooLarge(14))]
+}
+
+pub fn empty_body_is_over_a_negative_body_limit_test() {
+  let limits = fn(max_body_bytes) {
+    multipartkit.Limits(..multipartkit.default_limits, max_body_bytes:)
+  }
+  assert multipartkit.parse(<<>>, ct, limits(-1)) == Error(BodyTooLarge(-1))
+  assert stream_items([], limits(-1)) == [Error(BodyTooLarge(-1))]
+  assert stream_items([<<>>], limits(-1)) == [Error(BodyTooLarge(-1))]
+
+  assert multipartkit.parse(<<>>, ct, limits(0)) == Error(UnexpectedEndOfInput)
+  assert stream_items([], limits(0)) == [Error(UnexpectedEndOfInput)]
 }

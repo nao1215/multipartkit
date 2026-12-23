@@ -4,6 +4,12 @@
 //// These helpers operate on `String` values (which are UTF-8 in Gleam) but
 //// only ever inspect ASCII bytes in this library. Non-ASCII content inside
 //// header values is preserved verbatim by quoted-string handling.
+////
+//// The readers take the input as a list of graphemes, from
+//// `string.to_graphemes`. On JavaScript each `string.pop_grapheme` copies the
+//// whole rest of the string, so popping one at a time takes time and memory
+//// quadratic in the length. A separator with a combining mark on it is not
+//// the separator, and no value can start with the mark, so it is an error.
 
 import gleam/bit_array
 import gleam/bool
@@ -14,10 +20,9 @@ import gleam/set.{type Set}
 import gleam/string
 
 /// Internal: Skip leading optional whitespace (spaces and tabs) per RFC 7230.
-pub fn skip_ows(input: String) -> String {
-  case string.pop_grapheme(input) {
-    Ok(#(" ", rest)) -> skip_ows(rest)
-    Ok(#("\t", rest)) -> skip_ows(rest)
+pub fn skip_ows(input: List(String)) -> List(String) {
+  case input {
+    [" ", ..rest] | ["\t", ..rest] -> skip_ows(rest)
     _ -> input
   }
 }
@@ -25,18 +30,21 @@ pub fn skip_ows(input: String) -> String {
 /// Internal: Read a `token` (RFC 7230) from the head of `input` and return
 /// `#(token, rest)`. The token is empty if the head does not start with a
 /// token char.
-pub fn read_token(input: String) -> #(String, String) {
+pub fn read_token(input: List(String)) -> #(String, List(String)) {
   read_token_loop(input, "")
 }
 
-fn read_token_loop(input: String, acc: String) -> #(String, String) {
-  case string.pop_grapheme(input) {
-    Ok(#(grapheme, rest)) ->
+fn read_token_loop(
+  input: List(String),
+  acc: String,
+) -> #(String, List(String)) {
+  case input {
+    [grapheme, ..rest] ->
       case is_token_char(grapheme) {
         True -> read_token_loop(rest, acc <> grapheme)
         False -> #(acc, input)
       }
-    Error(Nil) -> #(acc, input)
+    [] -> #(acc, input)
   }
 }
 
@@ -80,10 +88,10 @@ pub type QuotedFault {
 /// return `#(value, rest)`, with the quotes and escapes of a quoted-string
 /// removed.
 fn read_token_or_quoted(
-  input: String,
-) -> Result(#(String, String), QuotedFault) {
-  case string.pop_grapheme(input) {
-    Ok(#("\"", rest)) -> read_quoted_loop(rest, "")
+  input: List(String),
+) -> Result(#(String, List(String)), QuotedFault) {
+  case input {
+    ["\"", ..rest] -> read_quoted_loop(rest, "")
     _ ->
       case read_token(input) {
         #("", _) -> Error(QuotedSyntax)
@@ -93,22 +101,18 @@ fn read_token_or_quoted(
 }
 
 fn read_quoted_loop(
-  input: String,
+  input: List(String),
   acc: String,
-) -> Result(#(String, String), QuotedFault) {
-  case string.pop_grapheme(input) {
-    Error(_) -> Error(QuotedSyntax)
-    Ok(#("\"", rest)) -> Ok(#(acc, rest))
-    Ok(#("\\", rest)) ->
-      case string.pop_grapheme(rest) {
-        Error(_) -> Error(QuotedSyntax)
-        Ok(#(escaped, after)) ->
-          case is_quotable(escaped) {
-            True -> read_quoted_loop(after, acc <> escaped)
-            False -> Error(QuotedPairInvalid)
-          }
+) -> Result(#(String, List(String)), QuotedFault) {
+  case input {
+    [] | ["\\"] -> Error(QuotedSyntax)
+    ["\"", ..rest] -> Ok(#(acc, rest))
+    ["\\", escaped, ..rest] ->
+      case is_quotable(escaped) {
+        True -> read_quoted_loop(rest, acc <> escaped)
+        False -> Error(QuotedPairInvalid)
       }
-    Ok(#(grapheme, rest)) -> read_quoted_loop(rest, acc <> grapheme)
+    [grapheme, ..rest] -> read_quoted_loop(rest, acc <> grapheme)
   }
 }
 
@@ -172,14 +176,14 @@ pub fn find_ci(
 /// RFC 6838 §4.3 and RFC 6266 §4.1 make it an error, and two parsers that
 /// pick different copies would read different values.
 pub fn parse_parameters(
-  input: String,
+  input: List(String),
   spaced_equals spaced_equals: Bool,
 ) -> Result(List(#(String, String)), QuotedFault) {
   parameters_loop(input, spaced_equals, [], set.new())
 }
 
 fn parameters_loop(
-  input: String,
+  input: List(String),
   spaced_equals: Bool,
   parameters: List(#(String, String)),
   // The lowercased names in `parameters`, to find a repeat in linear time.
@@ -209,15 +213,15 @@ fn parameters_loop(
 /// Reads the next `; key=value`, skipping empty parameters. `None` at the
 /// end of the input.
 fn next_parameter(
-  input: String,
+  input: List(String),
   spaced_equals: Bool,
-) -> Result(Option(#(#(String, String), String)), QuotedFault) {
+) -> Result(Option(#(#(String, String), List(String))), QuotedFault) {
   case skip_ows(input) {
-    "" -> Ok(None)
-    ";" <> rest ->
+    [] -> Ok(None)
+    [";", ..rest] ->
       case skip_ows(rest) {
-        "" -> Ok(None)
-        ";" <> _ as rest -> next_parameter(rest, spaced_equals)
+        [] -> Ok(None)
+        [";", ..] as rest -> next_parameter(rest, spaced_equals)
         rest -> parse_parameter(rest, spaced_equals) |> result.map(Some)
       }
     _ -> Error(QuotedSyntax)
@@ -225,9 +229,9 @@ fn next_parameter(
 }
 
 fn parse_parameter(
-  input: String,
+  input: List(String),
   spaced_equals: Bool,
-) -> Result(#(#(String, String), String), QuotedFault) {
+) -> Result(#(#(String, String), List(String)), QuotedFault) {
   let skip = case spaced_equals {
     True -> skip_ows
     False -> fn(input) { input }
@@ -236,7 +240,7 @@ fn parse_parameter(
     #("", _) -> Error(QuotedSyntax)
     #(key, rest) ->
       case skip(rest) {
-        "=" <> rest -> {
+        ["=", ..rest] -> {
           use #(value, rest) <- result.try(read_token_or_quoted(skip(rest)))
           Ok(#(#(key, value), rest))
         }
@@ -259,7 +263,7 @@ pub fn boundary(
   invalid invalid: fn(String) -> error,
 ) -> Result(String, error) {
   use #(media_type, rest) <- result.try(
-    parse_media_type(skip_ows(content_type))
+    parse_media_type(skip_ows(string.to_graphemes(content_type)))
     |> result.replace_error(malformed(content_type)),
   )
   use <- bool.guard(
@@ -280,10 +284,12 @@ pub fn boundary(
   }
 }
 
-fn parse_media_type(input: String) -> Result(#(String, String), Nil) {
+fn parse_media_type(
+  input: List(String),
+) -> Result(#(String, List(String)), Nil) {
   case read_token(input) {
     #("", _) -> Error(Nil)
-    #(type_, "/" <> rest) ->
+    #(type_, ["/", ..rest]) ->
       case read_token(rest) {
         #("", _) -> Error(Nil)
         #(subtype, tail) -> Ok(#(type_ <> "/" <> subtype, tail))
