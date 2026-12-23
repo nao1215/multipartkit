@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-24
+
 ### Fixed
 
 - On JavaScript, `escape_name`, `new_field` and `new_file` took time that grew with the square of the length of the name. A name of 256,000 bytes took more than three seconds and now takes less than a tenth of a second.
