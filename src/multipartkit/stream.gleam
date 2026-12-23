@@ -116,7 +116,7 @@ pub fn parse(
       pattern: scan.dash_pattern(boundary),
       limits:,
       parts_count: 0,
-      over_limit: False,
+      over_limit: limits.max_body_bytes < 0,
       started: False,
       done: False,
     )
@@ -234,7 +234,8 @@ type State {
     pattern: BitArray,
     limits: Limits,
     parts_count: Int,
-    // Whether a byte past max_body_bytes was pulled. The buffer stops at the
+    // Whether the input pulled so far is over max_body_bytes, which even an
+    // empty one is when the limit is negative. The buffer stops at the
     // limit, and needing a byte past it is BodyTooLarge, as in
     // multipartkit.parse.
     over_limit: Bool,
