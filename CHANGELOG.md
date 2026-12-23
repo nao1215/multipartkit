@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Requires mimetype 0.29.3 or later. `infer_content_type` now ignores the bits after the last whole byte of a body, so a PNG image with extra bits at the end is `image/png` on Erlang too, where it was `text/plain`. On Erlang, `"a.html#\u{301}x.png"` is now read as `a.html`, as on JavaScript.
+
 ## [0.19.2] - 2026-12-24
 
 ### Fixed
