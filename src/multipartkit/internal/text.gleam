@@ -206,13 +206,21 @@ fn drop_spaces(text: String, space: String) -> String {
   case string.split_once(text, on: space) {
     // The usual case, one space at the end.
     Ok(#(before, "")) -> before
-    _ ->
-      string.split(text, on: space)
-      |> list.reverse
-      |> list.drop_while(string.is_empty)
-      |> list.reverse
-      |> string.join(space)
+    Ok(#(before, after)) ->
+      case string.trim_start(after) {
+        "" -> before
+        _ -> drop_last_spaces(text, space)
+      }
+    Error(Nil) -> text
   }
+}
+
+fn drop_last_spaces(text: String, space: String) -> String {
+  string.split(text, on: space)
+  |> list.reverse
+  |> list.drop_while(string.is_empty)
+  |> list.reverse
+  |> string.join(space)
 }
 
 fn drop_end_whitespace(text: String) -> String {
