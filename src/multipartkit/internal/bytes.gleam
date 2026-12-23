@@ -130,5 +130,8 @@ pub fn push(pieces: List(BitArray), piece: BitArray) -> List(BitArray) {
 
 /// Internal: Join the pieces that `push` made.
 pub fn join(pieces: List(BitArray)) -> BitArray {
-  bit_array.concat(list.reverse(pieces))
+  case pieces {
+    [piece] -> piece
+    _ -> bit_array.concat(list.reverse(pieces))
+  }
 }

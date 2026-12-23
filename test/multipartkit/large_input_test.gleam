@@ -2,6 +2,7 @@
 //// recursive call that is not a tail call on JavaScript overflows the stack
 //// there with a RangeError, and Erlang gives the same result either way.
 
+import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -147,6 +148,15 @@ pub fn stream_one_byte_chunks_of_padding_take_linear_time_test() {
   // The padding is body when the line goes on.
   let body = <<"x\r\n--b", string.repeat(" ", 100_000):utf8, "y">>
   assert { parse(<<"y\r\n--b--">>) == [Ok(#([], body))] }
+}
+
+pub fn drain_body_of_many_chunks_takes_linear_time_test() {
+  let chunk = <<string.repeat("x", 63):utf8, "y">>
+  let body = yielder.from_list(list.repeat(Ok(chunk), 100_000))
+  // Compared in a Bool, so a failure does not print the body.
+  assert {
+    stream.drain_body(body) == Ok(bit_array.concat(list.repeat(chunk, 100_000)))
+  }
 }
 
 // Parts -----------------------------------------------------------------------

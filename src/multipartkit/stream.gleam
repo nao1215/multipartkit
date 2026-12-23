@@ -215,9 +215,10 @@ pub fn from_part(part: Part) -> StreamPart {
 pub fn drain_body(
   body: Yielder(Result(BitArray, MultipartError)),
 ) -> Result(BitArray, MultipartError) {
-  yielder.try_fold(body, <<>>, fn(joined, chunk) {
-    result.map(chunk, bit_array.append(joined, _))
+  yielder.try_fold(body, [], fn(pieces, chunk) {
+    result.map(chunk, bytes.push(pieces, _))
   })
+  |> result.map(bytes.join)
 }
 
 // Parser state ----------------------------------------------------------------
