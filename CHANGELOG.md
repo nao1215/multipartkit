@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - On JavaScript, the memory used to read a `Content-Disposition` or `Content-Type` grew much faster than its length, and 4,000 parameters took 1.3 GB. It now grows in proportion to the length, and 16,000 parameters take less than 200 MB.
 - `stream.parse` returns `BodyTooLarge` for an input with no chunks when `max_body_bytes` is negative, as `parse` does for an empty body. Before, it returned `UnexpectedEndOfInput`.
 
+### Changed
+
+- Requires mimetype 0.29.2 or later. Earlier versions could throw `RangeError` on JavaScript while detecting the type of a part, for example for a body that starts with thousands of spaces.
+
 ## [0.19.0] - 2026-12-02
 
 ### Added
