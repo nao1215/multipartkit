@@ -152,10 +152,9 @@ pub fn is_valid_name(name: String) -> Bool {
 
 fn all_ftext(name: BitArray) -> Bool {
   case name {
-    <<>> -> True
     <<byte, rest:bytes>> ->
       byte >= 33 && byte <= 126 && byte != 58 && all_ftext(rest)
-    _ -> False
+    _ -> True
   }
 }
 

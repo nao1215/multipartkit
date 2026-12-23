@@ -15,7 +15,7 @@ import multipartkit/internal/bytes
 import multipartkit/internal/disposition
 import multipartkit/internal/headers as header_block
 import multipartkit/internal/scan
-import multipartkit/internal/text.{QuotedPairInvalid, QuotedSyntax}
+import multipartkit/internal/text
 
 // Types -----------------------------------------------------------------------
 
@@ -323,24 +323,17 @@ fn from_headers(
   body: BitArray,
 ) -> Result(Part, MultipartError) {
   let content_type = option.from_result(text.find_ci(headers, "content-type"))
+  let part = Part(headers:, name: None, filename: None, content_type:, body:)
   case text.find_ci(headers, "content-disposition") {
-    Error(Nil) ->
-      Ok(Part(headers:, name: None, filename: None, content_type:, body:))
+    Error(Nil) -> Ok(part)
     Ok(value) -> {
-      use parsed <- result.try(parse_content_disposition(value))
+      use parsed <- result.map(parse_content_disposition(value))
       // Only form-data parts have a field name. An `attachment` part keeps
       // its headers, but `field` and `file` do not see it.
       case parsed.disposition {
         "form-data" ->
-          Ok(Part(
-            headers:,
-            name: parsed.name,
-            filename: parsed.filename,
-            content_type:,
-            body:,
-          ))
-        _ ->
-          Ok(Part(headers:, name: None, filename: None, content_type:, body:))
+          Part(..part, name: parsed.name, filename: parsed.filename)
+        _ -> part
       }
     }
   }
@@ -475,7 +468,13 @@ pub fn parse(
   content_type: String,
   limits: Limits,
 ) -> Result(List(Part), MultipartError) {
-  use boundary <- result.try(read_boundary(content_type))
+  use boundary <- result.try(text.boundary(
+    content_type,
+    malformed: InvalidContentType,
+    not_multipart: UnsupportedMediaType,
+    missing: MissingBoundary,
+    invalid: InvalidBoundary,
+  ))
   // Read no more than max_body_bytes, as stream.parse does, and report the
   // first problem in the order the bytes come. Then the result does not
   // depend on whether the body arrives whole or in chunks.
@@ -493,8 +492,8 @@ pub fn parse(
   case scan.find_delimiter(body, input.pattern, 0) {
     scan.Incomplete(_) -> Error(out_of_bytes)
     // The first delimiter is the closing one: a body with no parts.
-    scan.Found(_, scan.Closing, _) -> finish(input, [])
-    scan.Found(_, scan.Delimiter, after) -> parse_loop(input, after, [], 0)
+    scan.Found(_, scan.Closing) -> finish(input, [])
+    scan.Found(_, scan.Delimiter(after)) -> parse_loop(input, after, [], 0)
   }
 }
 
@@ -539,7 +538,7 @@ fn parse_loop(
         True -> Error(PartTooLarge(limits.max_part_bytes))
         False -> Error(input.out_of_bytes)
       }
-    scan.Found(body_end, kind, after) -> {
+    scan.Found(body_end, kind) -> {
       let size = body_end - body_start
       use <- bool.guard(
         when: size > limits.max_part_bytes,
@@ -555,7 +554,7 @@ fn parse_loop(
       ]
       case kind {
         scan.Closing -> finish(input, list.reverse(parts))
-        scan.Delimiter -> parse_loop(input, after, parts, count + 1)
+        scan.Delimiter(after) -> parse_loop(input, after, parts, count + 1)
       }
     }
   }
@@ -571,18 +570,6 @@ fn finish(
     BodyTooLarge(_) as error -> Error(error)
     _ -> Ok(parts)
   }
-}
-
-fn read_boundary(content_type: String) -> Result(String, MultipartError) {
-  text.boundary(content_type)
-  |> result.map_error(fn(fault) {
-    case fault {
-      text.MalformedContentType -> InvalidContentType(content_type)
-      text.NotMultipart(media_type) -> UnsupportedMediaType(media_type)
-      text.NoBoundary -> MissingBoundary
-      text.BadBoundary(boundary) -> InvalidBoundary(boundary)
-    }
-  })
 }
 
 /// Parses one part's header block into a part with an empty body.
@@ -634,8 +621,8 @@ pub fn parse_content_disposition(
         text.parse_parameters(rest, spaced_equals: True)
         |> result.map_error(fn(fault) {
           case fault {
-            QuotedPairInvalid -> InvalidQuotedPair(value)
-            QuotedSyntax -> invalid
+            text.QuotedPairInvalid -> InvalidQuotedPair(value)
+            text.QuotedSyntax -> invalid
           }
         }),
       )

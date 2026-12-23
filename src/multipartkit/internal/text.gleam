@@ -5,6 +5,7 @@
 //// only ever inspect ASCII bytes in this library. Non-ASCII content inside
 //// header values is preserved verbatim by quoted-string handling.
 
+import gleam/bit_array
 import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -60,8 +61,7 @@ fn is_alnum(grapheme: String) -> Bool {
   }
 }
 
-/// Internal: Fault categories returned by `read_token_or_quoted` and
-/// `parse_parameters`.
+/// Internal: Why `parse_parameters` failed.
 ///
 /// - `QuotedSyntax`: the quoted-string is malformed in a way that is
 ///   not a quoted-pair grammar violation (e.g. unterminated, missing
@@ -76,37 +76,23 @@ pub type QuotedFault {
   QuotedPairInvalid
 }
 
-/// Internal: Read either a token or a quoted-string from the head of
-/// `input` and return `#(value, rest)`, with the quotes and escapes of a
-/// quoted-string removed. The second character of a `quoted-pair` (`\X`)
-/// must be `HTAB`, `SP`, a `VCHAR` (`%x21-7E`) or `obs-text` (RFC 9110
-/// §5.6.4). Any other byte (NUL, CR, LF, other ASCII control bytes, or
-/// DEL) results in `Error(QuotedPairInvalid)`.
-pub fn read_token_or_quoted(
-  input: String,
-) -> Result(#(String, String), QuotedFault) {
-  case string.starts_with(input, "\"") {
-    True -> read_quoted_string_strict(input)
-    False -> {
-      let #(token, rest) = read_token(input)
-      case token {
-        "" -> Error(QuotedSyntax)
-        _ -> Ok(#(token, rest))
-      }
-    }
-  }
-}
-
-fn read_quoted_string_strict(
+/// Read either a token or a quoted-string from the head of `input` and
+/// return `#(value, rest)`, with the quotes and escapes of a quoted-string
+/// removed.
+fn read_token_or_quoted(
   input: String,
 ) -> Result(#(String, String), QuotedFault) {
   case string.pop_grapheme(input) {
-    Ok(#("\"", rest)) -> read_quoted_loop_strict(rest, "")
-    _ -> Error(QuotedSyntax)
+    Ok(#("\"", rest)) -> read_quoted_loop(rest, "")
+    _ ->
+      case read_token(input) {
+        #("", _) -> Error(QuotedSyntax)
+        token_and_rest -> Ok(token_and_rest)
+      }
   }
 }
 
-fn read_quoted_loop_strict(
+fn read_quoted_loop(
   input: String,
   acc: String,
 ) -> Result(#(String, String), QuotedFault) {
@@ -117,58 +103,21 @@ fn read_quoted_loop_strict(
       case string.pop_grapheme(rest) {
         Error(_) -> Error(QuotedSyntax)
         Ok(#(escaped, after)) ->
-          case is_valid_quoted_pair_second_char(escaped) {
-            True -> read_quoted_loop_strict(after, acc <> escaped)
+          case is_quotable(escaped) {
+            True -> read_quoted_loop(after, acc <> escaped)
             False -> Error(QuotedPairInvalid)
           }
       }
-    Ok(#(grapheme, rest)) -> read_quoted_loop_strict(rest, acc <> grapheme)
+    Ok(#(grapheme, rest)) -> read_quoted_loop(rest, acc <> grapheme)
   }
 }
 
-/// Internal: RFC 7230 §3.2.6 — the second character of a quoted-pair
-/// must be `HTAB / SP / VCHAR / obs-text`. `HTAB` is `%x09`, `SP` is
-/// `%x20`, `VCHAR` is `%x21-7E`, `obs-text` is `%x80-FF`. Excluded
-/// here are `NUL` (`%x00`), other `%x01-08`, `LF` (`%x0A`), `CR`
-/// (`%x0D`), the remaining `%x0B-1F` control bytes, and `DEL`
-/// (`%x7F`). Non-ASCII graphemes (any code point ≥ U+0080) are
-/// permitted as `obs-text`.
-fn is_valid_quoted_pair_second_char(grapheme: String) -> Bool {
-  case grapheme {
-    "\t" -> True
-    " " -> True
-    "\u{0000}" -> False
-    "\u{0001}" -> False
-    "\u{0002}" -> False
-    "\u{0003}" -> False
-    "\u{0004}" -> False
-    "\u{0005}" -> False
-    "\u{0006}" -> False
-    "\u{0007}" -> False
-    "\u{0008}" -> False
-    "\n" -> False
-    "\u{000B}" -> False
-    "\u{000C}" -> False
-    "\r" -> False
-    "\u{000E}" -> False
-    "\u{000F}" -> False
-    "\u{0010}" -> False
-    "\u{0011}" -> False
-    "\u{0012}" -> False
-    "\u{0013}" -> False
-    "\u{0014}" -> False
-    "\u{0015}" -> False
-    "\u{0016}" -> False
-    "\u{0017}" -> False
-    "\u{0018}" -> False
-    "\u{0019}" -> False
-    "\u{001A}" -> False
-    "\u{001B}" -> False
-    "\u{001C}" -> False
-    "\u{001D}" -> False
-    "\u{001E}" -> False
-    "\u{001F}" -> False
-    "\u{007F}" -> False
+/// Whether RFC 9110 §5.6.4 allows `\` before `grapheme` in a quoted-string:
+/// a tab, a space, printable ASCII or anything outside ASCII, so no other
+/// control character.
+fn is_quotable(grapheme: String) -> Bool {
+  case bit_array.from_string(grapheme) {
+    <<byte>> -> byte == 0x09 || { byte >= 0x20 && byte != 0x7F }
     _ -> True
   }
 }
@@ -184,32 +133,11 @@ pub fn ascii_lowercase(input: String) -> String {
 
 fn fold_grapheme_ascii(grapheme: String) -> String {
   case grapheme {
-    "A" -> "a"
-    "B" -> "b"
-    "C" -> "c"
-    "D" -> "d"
-    "E" -> "e"
-    "F" -> "f"
-    "G" -> "g"
-    "H" -> "h"
-    "I" -> "i"
-    "J" -> "j"
-    "K" -> "k"
-    "L" -> "l"
-    "M" -> "m"
-    "N" -> "n"
-    "O" -> "o"
-    "P" -> "p"
-    "Q" -> "q"
-    "R" -> "r"
-    "S" -> "s"
-    "T" -> "t"
-    "U" -> "u"
-    "V" -> "v"
-    "W" -> "w"
-    "X" -> "x"
-    "Y" -> "y"
-    "Z" -> "z"
+    "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" ->
+      string.lowercase(grapheme)
+    "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T" ->
+      string.lowercase(grapheme)
+    "U" | "V" | "W" | "X" | "Y" | "Z" -> string.lowercase(grapheme)
     other -> other
   }
 }
@@ -317,50 +245,50 @@ fn parse_parameter(
   }
 }
 
-/// Internal: Why `boundary` could not read a boundary.
-pub type BoundaryFault {
-  /// The value is not a media type with parameters.
-  MalformedContentType
-  /// The media type is not `multipart/*`.
-  NotMultipart(media_type: String)
-  /// There is no `boundary` parameter.
-  NoBoundary
-  /// The `boundary` parameter is not a valid boundary.
-  BadBoundary(boundary: String)
-}
-
 /// Internal: Read the boundary from a `multipart/*` Content-Type value.
-pub fn boundary(content_type: String) -> Result(String, BoundaryFault) {
-  use #(media_type, parameters) <- result.try(
-    parse_media_type(skip_ows(content_type)),
+///
+/// The caller passes its own error constructors: `malformed` gets a value
+/// that is not a media type with parameters, `not_multipart` the media type,
+/// and `invalid` a boundary that `is_valid_boundary` rejects. `missing` is the
+/// error for no `boundary` parameter.
+pub fn boundary(
+  content_type: String,
+  malformed malformed: fn(String) -> error,
+  not_multipart not_multipart: fn(String) -> error,
+  missing missing: error,
+  invalid invalid: fn(String) -> error,
+) -> Result(String, error) {
+  use #(media_type, rest) <- result.try(
+    parse_media_type(skip_ows(content_type))
+    |> result.replace_error(malformed(content_type)),
   )
   use <- bool.guard(
     when: !is_multipart(media_type),
-    return: Error(NotMultipart(media_type)),
+    return: Error(not_multipart(media_type)),
   )
-  use found <- result.try(
-    parse_parameters(parameters, spaced_equals: False)
-    |> result.replace_error(MalformedContentType),
+  use parameters <- result.try(
+    parse_parameters(rest, spaced_equals: False)
+    |> result.replace_error(malformed(content_type)),
   )
-  case find_ci(found, "boundary") {
-    Error(Nil) -> Error(NoBoundary)
+  case find_ci(parameters, "boundary") {
+    Error(Nil) -> Error(missing)
     Ok(value) ->
       case is_valid_boundary(value) {
         True -> Ok(value)
-        False -> Error(BadBoundary(value))
+        False -> Error(invalid(value))
       }
   }
 }
 
-fn parse_media_type(input: String) -> Result(#(String, String), BoundaryFault) {
+fn parse_media_type(input: String) -> Result(#(String, String), Nil) {
   case read_token(input) {
-    #("", _) -> Error(MalformedContentType)
+    #("", _) -> Error(Nil)
     #(type_, "/" <> rest) ->
       case read_token(rest) {
-        #("", _) -> Error(MalformedContentType)
+        #("", _) -> Error(Nil)
         #(subtype, tail) -> Ok(#(type_ <> "/" <> subtype, tail))
       }
-    _ -> Error(MalformedContentType)
+    _ -> Error(Nil)
   }
 }
 

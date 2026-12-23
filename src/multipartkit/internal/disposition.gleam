@@ -86,9 +86,9 @@ fn percent_decode(
 }
 
 fn hex_pair(high: String, low: String) -> Result(Int, Nil) {
-  use h <- result.try(hex_digit(high))
-  use l <- result.try(hex_digit(low))
-  Ok(h * 16 + l)
+  use high <- result.try(hex_digit(high))
+  use low <- result.try(hex_digit(low))
+  Ok(high * 16 + low)
 }
 
 fn hex_digit(grapheme: String) -> Result(Int, Nil) {

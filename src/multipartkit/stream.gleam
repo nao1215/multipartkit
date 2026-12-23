@@ -100,7 +100,13 @@ pub fn parse(
   content_type: String,
   limits: Limits,
 ) -> Result(Yielder(Result(StreamPart, MultipartError)), MultipartError) {
-  use boundary <- result.map(read_boundary(content_type))
+  use boundary <- result.map(text.boundary(
+    content_type,
+    malformed: InvalidContentType,
+    not_multipart: UnsupportedMediaType,
+    missing: MissingBoundary,
+    invalid: InvalidBoundary,
+  ))
   let initial =
     State(
       buffer: <<>>,
@@ -115,19 +121,6 @@ pub fn parse(
       done: False,
     )
   yielder.unfold(initial, step)
-}
-
-// The same errors as `multipartkit.parse`.
-fn read_boundary(content_type: String) -> Result(String, MultipartError) {
-  text.boundary(content_type)
-  |> result.map_error(fn(fault) {
-    case fault {
-      text.MalformedContentType -> InvalidContentType(content_type)
-      text.NotMultipart(media_type) -> UnsupportedMediaType(media_type)
-      text.NoBoundary -> MissingBoundary
-      text.BadBoundary(boundary) -> InvalidBoundary(boundary)
-    }
-  })
 }
 
 /// Encodes parts with the given boundary as a yielder of byte chunks.
@@ -252,11 +245,6 @@ type State {
   )
 }
 
-type PullOutcome {
-  Pulled(state: State)
-  Exhausted
-}
-
 type PartOutcome {
   PartReady(part: StreamPart, state: State)
   NeedMore
@@ -279,13 +267,13 @@ fn step_find_first(
   case scan.find_delimiter(state.buffer, state.pattern, 0) {
     // A body with no parts. The epilogue still counts against
     // max_body_bytes, as in parse_body.
-    scan.Found(_, scan.Closing, _) ->
+    scan.Found(_, scan.Closing) ->
       case drain_epilogue(state) {
         Ok(Nil) -> yielder.Done
         Error(error) -> halt_with(state, error)
       }
-    scan.Found(_, scan.Delimiter, after_first) ->
-      step_produce_next(State(..state, started: True, cursor: after_first))
+    scan.Found(_, scan.Delimiter(after)) ->
+      step_produce_next(State(..state, started: True, cursor: after))
     scan.Incomplete(_) -> pull_then(state, step_find_first)
   }
 }
@@ -309,8 +297,8 @@ fn pull_then(
     return: halt_with(state, BodyTooLarge(state.limits.max_body_bytes)),
   )
   case pull_chunk(state) {
-    Pulled(next) -> continue(next)
-    Exhausted -> halt_with(state, UnexpectedEndOfInput)
+    Ok(next) -> continue(next)
+    Error(Nil) -> halt_with(state, UnexpectedEndOfInput)
   }
 }
 
@@ -321,23 +309,21 @@ fn halt_with(
   yielder.Next(Error(error), State(..state, done: True))
 }
 
-fn pull_chunk(state: State) -> PullOutcome {
+fn pull_chunk(state: State) -> Result(State, Nil) {
   case yielder.step(state.chunks) {
-    yielder.Done -> Exhausted
+    yielder.Done -> Error(Nil)
     yielder.Next(chunk, rest) -> {
       let limit = state.limits.max_body_bytes
       let pulled = state.bytes_pulled + bit_array.byte_size(chunk)
       // Keep only the bytes up to the limit, so that a problem before it is
       // still found, whichever chunk the limit falls in.
-      let #(chunk, pulled, over_limit) = case pulled > limit {
-        True -> #(
-          bytes.slice_or_empty(chunk, 0, int.max(limit - state.bytes_pulled, 0)),
-          int.max(limit, state.bytes_pulled),
-          True,
-        )
-        False -> #(chunk, pulled, False)
+      let over_limit = pulled > limit
+      let chunk = case over_limit {
+        True ->
+          bytes.slice_or_empty(chunk, 0, int.max(limit - state.bytes_pulled, 0))
+        False -> chunk
       }
-      Pulled(
+      Ok(
         State(
           ..state,
           buffer: bit_array.append(state.buffer, chunk),
@@ -393,7 +379,7 @@ fn parse_part_headers(block: BitArray) -> Result(Part, MultipartError) {
 fn parse_body(state: State, body_start: Int, head: Part) -> PartOutcome {
   let limit = state.limits.max_part_bytes
   case scan.find_delimiter(state.buffer, state.pattern, body_start) {
-    scan.Found(body_end, kind, after) -> {
+    scan.Found(body_end, kind) -> {
       let size = body_end - body_start
       use <- bool.guard(when: size > limit, return: Failed(PartTooLarge(limit)))
       let parts_count = state.parts_count + 1
@@ -406,20 +392,16 @@ fn parse_body(state: State, body_start: Int, head: Part) -> PartOutcome {
           ..from_part(head),
           body: chunk_body(bytes.slice_or_empty(state.buffer, body_start, size)),
         )
-      let next = State(..state, cursor: after, parts_count:)
+      let next = State(..state, parts_count:)
       case kind {
-        scan.Delimiter -> PartReady(part, compact_buffer(next))
+        scan.Delimiter(after) -> PartReady(part, drop_consumed(next, after))
         // The epilogue after the closing delimiter is ignored, but it still
         // counts against max_body_bytes, as in multipartkit.parse, so the
         // result does not depend on how the input was split.
         scan.Closing ->
           case drain_epilogue(next) {
             Error(error) -> Failed(error)
-            Ok(Nil) ->
-              PartReady(
-                part,
-                State(..next, buffer: <<>>, cursor: 0, done: True),
-              )
+            Ok(Nil) -> PartReady(part, State(..next, done: True))
           }
       }
     }
@@ -458,12 +440,8 @@ fn drain_loop(
 
 /// Drops the consumed bytes from the front of the buffer, so memory is
 /// bounded by the current part.
-fn compact_buffer(state: State) -> State {
-  case state.cursor {
-    0 -> state
-    cursor ->
-      State(..state, buffer: bytes.drop(state.buffer, cursor), cursor: 0)
-  }
+fn drop_consumed(state: State, size: Int) -> State {
+  State(..state, buffer: bytes.drop(state.buffer, size), cursor: 0)
 }
 
 fn chunk_body(body: BitArray) -> Yielder(Result(BitArray, MultipartError)) {

@@ -34,23 +34,21 @@
 
 `gleam run -m metamon/mutation` changes one operator, `!` or boolean literal in a module under `src/` at a time and runs `gleam test --target erlang` on each change. `.github/workflows/mutation.yml` mutates the modules a pull request or push changes and fails on a survivor that `doc/mutation/baseline.json` does not list; the weekly run mutates every module. `just mutation` runs it locally and `just mutation-record` records a new baseline.
 
-The first run (2026-11-27) scored 84.2% (186 killed, 35 lived). Tests were then added for the first and last lead byte of each UTF-8 range and the lowest and highest continuation byte in a header line that is not UTF-8, every ASCII character in a header name and in an unquoted parameter value, a non-ASCII character in `filename*`, a dash-boundary inside a body line, the carry that `stream.encode` keeps between body chunks, and the header and part limits at exactly the limit for unfinished input and in `stream.parse`, and the score rose to 93.2% (206 killed, 15 lived). The 15 survivors left give the same result:
+The first run (2026-11-27) scored 84.2% (186 killed, 35 lived). Tests were then added for the first and last lead byte of each UTF-8 range and the lowest and highest continuation byte in a header line that is not UTF-8, every ASCII character in a header name and in an unquoted parameter value, a non-ASCII character in `filename*`, a dash-boundary inside a body line, the carry that `stream.encode` keeps between body chunks, and the header and part limits at exactly the limit for unfinished input and in `stream.parse`, and the score rose to 93.2% (206 killed, 15 lived). On 2026-12-23 the code behind 12 of the 15 survivors was removed: bounds checks that slicing already makes, and the offset after the closing delimiter, which neither parser read. The baseline is one full local run of that code, and it scored 98.2% (162 killed, 3 lived). The 3 survivors left are in `check_line_starts` and its helper `last_newline`, and give the same result:
 
-- Loop bounds in `internal/bytes` and `skip_lwsp` where `>=` and `>` (or a step past the end) take the same path because slicing past the end already fails (6).
-- The offset after the closing delimiter in `consume_closing_tail`, which neither parser reads because the epilogue is ignored (4).
-- The checks of `check_line_starts` that cannot change the carry: starting the newline search one byte past the end, a last line as long as the boundary (it equals the boundary and was rejected already, or is no prefix of it), and searching below the lowest offset, where a line is longer than the boundary (3).
-- `body_end_for` at offset 2, where the result is clamped to the start of the body either way (1).
-- The unaligned bit array case of the header name check, which a `String` never reaches (1).
+- Starting the newline search one byte past the end.
+- Checking a last line as long as the boundary. It equals the boundary and was rejected already, or it is no prefix of it.
+- Searching below the lowest offset, where a line is longer than the boundary.
 
 <!-- mutation:start -->
 | Module | Killed | Lived | Timed out | Score |
 |---|---:|---:|---:|---:|
 | `multipartkit` | 25 | 0 | 0 | 100.0% |
-| `multipartkit/internal/bytes` | 15 | 5 | 0 | 75.0% |
+| `multipartkit/internal/bytes` | 9 | 0 | 0 | 100.0% |
 | `multipartkit/internal/disposition` | 18 | 0 | 0 | 100.0% |
-| `multipartkit/internal/headers` | 32 | 1 | 0 | 97.0% |
-| `multipartkit/internal/scan` | 30 | 9 | 0 | 76.9% |
-| `multipartkit/internal/text` | 56 | 0 | 0 | 100.0% |
-| `multipartkit/stream` | 30 | 0 | 0 | 100.0% |
-| all | 206 | 15 | 0 | 93.2% |
+| `multipartkit/internal/headers` | 32 | 0 | 0 | 100.0% |
+| `multipartkit/internal/scan` | 23 | 3 | 0 | 88.5% |
+| `multipartkit/internal/text` | 27 | 0 | 0 | 100.0% |
+| `multipartkit/stream` | 28 | 0 | 0 | 100.0% |
+| all | 162 | 3 | 0 | 98.2% |
 <!-- mutation:end -->
