@@ -5,6 +5,9 @@
 //// the same boundary-scan logic.
 
 import gleam/bit_array
+import gleam/int
+import gleam/list
+import gleam/order
 import gleam/result
 
 /// Internal: Search `haystack` for the first occurrence of `needle` starting
@@ -107,4 +110,25 @@ pub fn find_blank_line(
         Ok(at) -> find_blank_line(buffer, at + 1)
       }
   }
+}
+
+/// Internal: Put `piece` after `pieces`, which hold a long run of bytes with
+/// the last piece first.
+///
+/// Pieces of about the same size are joined, so N bytes added one at a time
+/// are copied log N times, and no more than log N pieces are kept.
+pub fn push(pieces: List(BitArray), piece: BitArray) -> List(BitArray) {
+  case pieces {
+    [last, ..rest] ->
+      case int.compare(bit_array.byte_size(last), bit_array.byte_size(piece)) {
+        order.Lt | order.Eq -> push(rest, bit_array.append(last, piece))
+        order.Gt -> [piece, ..pieces]
+      }
+    [] -> [piece]
+  }
+}
+
+/// Internal: Join the pieces that `push` made.
+pub fn join(pieces: List(BitArray)) -> BitArray {
+  bit_array.concat(list.reverse(pieces))
 }

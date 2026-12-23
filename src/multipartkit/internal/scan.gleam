@@ -31,6 +31,11 @@ pub type ScanOutcome {
   /// `body_until` is the offset before which no delimiter can still start,
   /// whatever bytes come next: every byte before it belongs to the body.
   Incomplete(body_until: Int)
+  /// The same, but the buffer ends in the padding of a dash-boundary line,
+  /// which can be of any length. `body_until` is the line ending before that
+  /// line, and `last_padding` the offset of the last space or tab. `resume`
+  /// goes on from there.
+  Padded(body_until: Int, last_padding: Int)
 }
 
 /// Internal: build the `--boundary` byte pattern as a BitArray.
@@ -48,6 +53,33 @@ pub fn find_delimiter(
   scan_loop(buffer, pattern, from, from)
 }
 
+/// Internal: go on with a scan that returned `Incomplete` or `Padded`, now
+/// that `buffer` has more bytes at its end and has lost `dropped` bytes at
+/// its start. All offsets, also in the result, count from the start of
+/// `buffer`, so one before it is negative.
+///
+/// After `Incomplete(body_until)` the bytes before `body_until` can be
+/// dropped, and `padded` is `None`. After `Padded(body_until, last_padding)`
+/// the bytes before `last_padding` can be, and `padded` is `body_until`.
+pub fn resume(
+  buffer: BitArray,
+  pattern: BitArray,
+  dropped: Int,
+  padded: Option(Int),
+) -> ScanOutcome {
+  case padded {
+    None -> scan_loop(buffer, pattern, -dropped, 0)
+    Some(line_end) -> {
+      let at = skip_lwsp(buffer, 0)
+      case read_line_ending(buffer, at) {
+        Complete(kind) -> Found(line_end, kind)
+        Unfinished(_) -> Padded(line_end, at - 1)
+        NotDelimiter -> scan_loop(buffer, pattern, -dropped, 0)
+      }
+    }
+  }
+}
+
 fn scan_loop(
   buffer: BitArray,
   pattern: BitArray,
@@ -61,12 +93,14 @@ fn scan_loop(
     Error(Nil) ->
       Incomplete(int.max(start, bit_array.byte_size(buffer) - pattern_size - 1))
     Ok(at) ->
-      case previous_line_end(buffer, at) {
+      case previous_line_end(buffer, start, at) {
         Error(Nil) -> scan_loop(buffer, pattern, start, at + 1)
         Ok(line_end) ->
           case read_line_rest(buffer, at + pattern_size) {
             Complete(kind) -> Found(int.max(line_end, start), kind)
-            Unfinished -> Incomplete(int.max(line_end, start))
+            Unfinished(line_at) if line_at > at + pattern_size ->
+              Padded(int.max(line_end, start), line_at - 1)
+            Unfinished(_) -> Incomplete(int.max(line_end, start))
             NotDelimiter -> scan_loop(buffer, pattern, start, at + 1)
           }
       }
@@ -74,14 +108,19 @@ fn scan_loop(
 }
 
 /// The offset of the line ending just before `at`, or `Error(Nil)` when `at`
-/// does not start a line.
-fn previous_line_end(buffer: BitArray, at: Int) -> Result(Int, Nil) {
+/// does not start a line. The first byte of the buffer starts one when no
+/// bytes before it were dropped, which would make `start` negative.
+fn previous_line_end(
+  buffer: BitArray,
+  start: Int,
+  at: Int,
+) -> Result(Int, Nil) {
   case
     at,
     bit_array.slice(buffer, at - 2, 2),
     bit_array.slice(buffer, at - 1, 1)
   {
-    0, _, _ -> Ok(0)
+    0, _, _ if start == 0 -> Ok(0)
     _, Ok(<<"\r\n":utf8>>), _ -> Ok(at - 2)
     _, _, Ok(<<"\n":utf8>>) -> Ok(at - 1)
     _, _, _ -> Error(Nil)
@@ -92,7 +131,8 @@ fn previous_line_end(buffer: BitArray, at: Int) -> Result(Int, Nil) {
 type LineRest {
   Complete(kind: DelimiterKind)
   NotDelimiter
-  Unfinished
+  /// More bytes are needed from offset `at`, after the padding read so far.
+  Unfinished(at: Int)
 }
 
 fn read_line_rest(buffer: BitArray, at: Int) -> LineRest {
@@ -100,7 +140,7 @@ fn read_line_rest(buffer: BitArray, at: Int) -> LineRest {
   // after the boundary, and transport-padding := *LWSP-char only after that.
   case bit_array.slice(buffer, at, 2), bit_array.slice(buffer, at, 1) {
     Ok(<<"--":utf8>>), _ -> Complete(Closing)
-    Error(Nil), Ok(<<"-":utf8>>) -> Unfinished
+    Error(Nil), Ok(<<"-":utf8>>) -> Unfinished(at)
     _, _ -> read_line_ending(buffer, skip_lwsp(buffer, at))
   }
 }
@@ -110,7 +150,7 @@ fn read_line_ending(buffer: BitArray, at: Int) -> LineRest {
     Ok(<<"\r\n":utf8>>), _ -> Complete(Delimiter(at + 2))
     _, Ok(<<"\n":utf8>>) -> Complete(Delimiter(at + 1))
     // A CR at the end may still be followed by LF.
-    Error(Nil), Ok(<<"\r":utf8>>) | _, Error(Nil) -> Unfinished
+    Error(Nil), Ok(<<"\r":utf8>>) | _, Error(Nil) -> Unfinished(at)
     _, _ -> NotDelimiter
   }
 }

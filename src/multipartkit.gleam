@@ -490,7 +490,7 @@ pub fn parse(
   let input =
     Input(body:, pattern: scan.dash_pattern(boundary), limits:, out_of_bytes:)
   case scan.find_delimiter(body, input.pattern, 0) {
-    scan.Incomplete(_) -> Error(out_of_bytes)
+    scan.Incomplete(_) | scan.Padded(..) -> Error(out_of_bytes)
     // The first delimiter is the closing one: a body with no parts.
     scan.Found(_, scan.Closing) -> finish(input, [])
     scan.Found(_, scan.Delimiter(after)) -> parse_loop(input, after, [], 0)
@@ -550,7 +550,7 @@ fn parse_one_part(
   )
   case scan.find_delimiter(body, input.pattern, body_start) {
     // The bytes before body_until are body whatever comes next.
-    scan.Incomplete(body_until) ->
+    scan.Incomplete(body_until) | scan.Padded(body_until:, ..) ->
       case body_until - body_start > limits.max_part_bytes {
         True -> Error(PartTooLarge(limits.max_part_bytes))
         False -> Error(input.out_of_bytes)

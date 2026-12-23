@@ -108,6 +108,47 @@ pub fn stream_that_never_ends_a_part_in_many_chunks_test() {
   assert parse_chunks(chunks, limits) == [Error(multipartkit.BodyTooLarge(106))]
 }
 
+/// 400,000 chunks of one byte in each place where the parser waits for more
+/// input. Reading everything again at each chunk takes minutes.
+pub fn stream_one_byte_chunks_take_linear_time_test() {
+  let bytes = list.repeat(<<"x">>, 400_000)
+  let text = string.repeat("x", 400_000)
+  let limits =
+    multipartkit.Limits(
+      ..multipartkit.default_limits,
+      max_header_bytes: 500_000,
+    )
+  let parse = fn(before, chunks, after) {
+    parse_chunks(list.flatten([[before], chunks, [after]]), limits)
+  }
+  // Compared with `==` in a Bool, so a failure does not print the bodies.
+  assert {
+    parse(<<"--b\r\n\r\n">>, bytes, <<"\r\n--b--">>)
+    == [Ok(#([], <<text:utf8>>))]
+  }
+  assert {
+    parse(<<"--b\r\nX: ">>, bytes, <<"\r\n\r\nhi\r\n--b--">>)
+    == [Ok(#([#("X", text)], <<"hi">>))]
+  }
+  assert parse(<<>>, bytes, <<"\r\n--b\r\n\r\nhi\r\n--b--">>)
+    == [Ok(#([], <<"hi">>))]
+}
+
+pub fn stream_one_byte_chunks_of_padding_take_linear_time_test() {
+  let padding = list.repeat(<<" ">>, 100_000)
+  let parse = fn(after) {
+    parse_chunks(
+      list.flatten([[<<"--b\r\n\r\nx\r\n--b">>], padding, [after]]),
+      multipartkit.default_limits,
+    )
+  }
+  assert parse(<<"\r\n\r\nhi\r\n--b--">>)
+    == [Ok(#([], <<"x">>)), Ok(#([], <<"hi">>))]
+  // The padding is body when the line goes on.
+  let body = <<"x\r\n--b", string.repeat(" ", 100_000):utf8, "y">>
+  assert { parse(<<"y\r\n--b--">>) == [Ok(#([], body))] }
+}
+
 // Parts -----------------------------------------------------------------------
 
 pub fn parse_many_parts_with_a_raised_max_parts_test() {

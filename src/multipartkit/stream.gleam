@@ -7,7 +7,7 @@
 import gleam/bit_array
 import gleam/bool
 import gleam/int
-import gleam/option.{type Option, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/yielder.{type Yielder}
 import multipartkit.{
@@ -109,16 +109,17 @@ pub fn parse(
   ))
   let initial =
     State(
+      phase: Preamble,
+      read: [],
+      read_size: 0,
       buffer: <<>>,
-      cursor: 0,
+      padded: None,
       chunks:,
       bytes_pulled: 0,
       pattern: scan.dash_pattern(boundary),
       limits:,
       parts_count: 0,
       over_limit: limits.max_body_bytes < 0,
-      started: False,
-      done: False,
     )
   yielder.unfold(initial, step)
 }
@@ -226,9 +227,17 @@ const body_chunk_size: Int = 65_536
 
 type State {
   State(
-    // Bytes pulled but not yet consumed, and the read position in them.
+    phase: Phase,
+    // Bytes of this phase that need no second look, for `bytes.join`, and
+    // their number. Reading them again at each chunk would take time
+    // quadratic in the number of chunks. The preamble is not kept.
+    read: List(BitArray),
+    read_size: Int,
+    // The bytes after them.
     buffer: BitArray,
-    cursor: Int,
+    // Set while `buffer` starts in the padding of a dash-boundary line: the
+    // offset, from the start of the phase, of the line ending before it.
+    padded: Option(Int),
     chunks: Yielder(BitArray),
     bytes_pulled: Int,
     pattern: BitArray,
@@ -239,64 +248,52 @@ type State {
     // limit, and needing a byte past it is BodyTooLarge, as in
     // multipartkit.parse.
     over_limit: Bool,
-    // Whether the first delimiter has been found, and whether the yielder
-    // has finished.
-    started: Bool,
-    done: Bool,
   )
 }
 
-type PartOutcome {
+/// What the parser is reading.
+type Phase {
+  /// The bytes before the first delimiter.
+  Preamble
+  /// The headers of a part.
+  Headers
+  /// The body of a part, whose headers are in `head`.
+  Body(head: Part)
+  /// Nothing more: the yielder has finished.
+  Finished
+}
+
+type Outcome {
   PartReady(part: StreamPart, state: State)
-  NeedMore
+  /// The next phase starts, with bytes that are in the buffer already.
+  PhaseDone(state: State)
+  NeedMore(state: State)
+  NoParts
   Failed(error: MultipartError)
 }
 
+// This runs once per phase and once per chunk, and calls only itself, in tail
+// position. A call through another function is not turned into a loop on
+// JavaScript, and thousands of chunks would overflow the stack.
 fn step(
   state: State,
 ) -> yielder.Step(Result(StreamPart, MultipartError), State) {
-  case state.done, state.started {
-    True, _ -> yielder.Done
-    False, False -> step_find_first(state)
-    False, True -> step_produce_next(state)
+  let outcome = case state.phase {
+    Preamble -> read_preamble(state)
+    Headers -> read_headers(state)
+    Body(head) -> read_body(state, head)
+    Finished -> NoParts
   }
-}
-
-// This and `step_produce_next` run once per chunk, and call only themselves,
-// in tail position. A call through another function is not turned into a loop
-// on JavaScript, and thousands of chunks would overflow the stack.
-fn step_find_first(
-  state: State,
-) -> yielder.Step(Result(StreamPart, MultipartError), State) {
-  case scan.find_delimiter(state.buffer, state.pattern, 0) {
-    // A body with no parts. The epilogue still counts against
-    // max_body_bytes, as in parse_body.
-    scan.Found(_, scan.Closing) ->
-      case drain_epilogue(state) {
-        Ok(Nil) -> yielder.Done
-        Error(error) -> halt_with(state, error)
-      }
-    scan.Found(_, scan.Delimiter(after)) ->
-      step_produce_next(State(..state, started: True, cursor: after))
-    scan.Incomplete(_) ->
-      case pull_chunk(state) {
-        Ok(next) -> step_find_first(next)
-        Error(error) -> halt_with(state, error)
-      }
-  }
-}
-
-fn step_produce_next(
-  state: State,
-) -> yielder.Step(Result(StreamPart, MultipartError), State) {
-  case parse_one_part(state) {
+  case outcome {
     PartReady(part, next) -> yielder.Next(Ok(part), next)
-    Failed(error) -> halt_with(state, error)
-    NeedMore ->
-      case pull_chunk(state) {
-        Ok(next) -> step_produce_next(next)
+    PhaseDone(next) -> step(next)
+    NeedMore(next) ->
+      case pull_chunk(next) {
+        Ok(next) -> step(next)
         Error(error) -> halt_with(state, error)
       }
+    NoParts -> yielder.Done
+    Failed(error) -> halt_with(state, error)
   }
 }
 
@@ -304,7 +301,7 @@ fn halt_with(
   state: State,
   error: MultipartError,
 ) -> yielder.Step(Result(StreamPart, MultipartError), State) {
-  yielder.Next(Error(error), State(..state, done: True))
+  yielder.Next(Error(error), State(..state, phase: Finished))
 }
 
 /// Adds the next chunk to the buffer. Fails with the error for needing a
@@ -337,35 +334,115 @@ fn pull_chunk(state: State) -> Result(State, MultipartError) {
   }
 }
 
-fn parse_one_part(state: State) -> PartOutcome {
-  case bytes.find_blank_line(state.buffer, state.cursor) {
+/// Starts a phase after the first `size` bytes of the buffer.
+fn start_phase(state: State, phase: Phase, size: Int) -> State {
+  State(
+    ..state,
+    phase:,
+    read: [],
+    read_size: 0,
+    buffer: bytes.skip(state.buffer, size),
+    padded: None,
+  )
+}
+
+/// Moves `size` bytes from the start of the buffer to the ones already read.
+fn mark_read(state: State, size: Int) -> State {
+  case state.phase, bytes.slice_or_empty(state.buffer, 0, size) {
+    _, <<>> -> state
+    phase, piece ->
+      State(
+        ..state,
+        read: case phase {
+          Preamble -> []
+          _ -> bytes.push(state.read, piece)
+        },
+        read_size: state.read_size + size,
+        buffer: bytes.skip(state.buffer, size),
+      )
+  }
+}
+
+/// The bytes of this phase up to offset `end` of the buffer, which is
+/// negative when it lies in the ones already read.
+fn phase_bytes(state: State, end: Int) -> BitArray {
+  case state.read {
+    [] -> bytes.slice_or_empty(state.buffer, 0, end)
+    read ->
+      [bytes.slice_or_empty(state.buffer, 0, int.max(end, 0)), ..read]
+      |> bytes.join
+      |> bytes.slice_or_empty(0, state.read_size + end)
+  }
+}
+
+fn read_preamble(state: State) -> Outcome {
+  case find_delimiter(state) {
+    // A body with no parts. The epilogue still counts against
+    // max_body_bytes, as in multipartkit.parse.
+    scan.Found(_, scan.Closing) ->
+      case drain_epilogue(state) {
+        Ok(Nil) -> NoParts
+        Error(error) -> Failed(error)
+      }
+    scan.Found(_, scan.Delimiter(after)) ->
+      PhaseDone(start_phase(state, Headers, after))
+    scan.Incomplete(_) as unfinished | scan.Padded(..) as unfinished ->
+      NeedMore(keep_unfinished(state, unfinished))
+  }
+}
+
+fn read_headers(state: State) -> Outcome {
+  let limit = state.limits.max_header_bytes
+  // Only the start of the phase is the start of a line without an LF before
+  // it.
+  let blank_line = case state.read_size {
+    0 -> bytes.find_blank_line(state.buffer, 0)
+    _ ->
+      bytes.find_newline(state.buffer, 0)
+      |> result.try(fn(at) { bytes.find_blank_line(state.buffer, at + 1) })
+  }
+  case blank_line {
     // Without a blank line yet, fail once the buffered headers are already
     // over the limit instead of pulling the whole body, as
     // multipartkit.parse does for a header block that never ends.
     Error(Nil) -> {
-      let limit = state.limits.max_header_bytes
-      case bit_array.byte_size(state.buffer) - state.cursor > limit {
+      let size = bit_array.byte_size(state.buffer)
+      case state.read_size + size > limit {
         True -> Failed(HeaderTooLarge(limit))
-        False -> NeedMore
+        // A blank line may start with the last LF, or with the last CR.
+        False -> NeedMore(mark_read(state, size - 2))
       }
     }
     Ok(#(blank_at, body_start)) -> {
-      let limit = state.limits.max_header_bytes
       use <- bool.guard(
-        when: body_start - state.cursor > limit,
+        when: state.read_size + body_start > limit,
         return: Failed(HeaderTooLarge(limit)),
       )
-      let block =
-        bytes.slice_or_empty(
-          state.buffer,
-          state.cursor,
-          blank_at - state.cursor,
-        )
-      case parse_part_headers(block) {
+      case parse_part_headers(phase_bytes(state, blank_at)) {
         Error(error) -> Failed(error)
-        Ok(head) -> parse_body(state, body_start, head)
+        Ok(head) -> PhaseDone(start_phase(state, Body(head), body_start))
       }
     }
+  }
+}
+
+fn find_delimiter(state: State) -> scan.ScanOutcome {
+  let padded =
+    option.map(state.padded, fn(line_end) { line_end - state.read_size })
+  scan.resume(state.buffer, state.pattern, state.read_size, padded)
+}
+
+/// Marks what the next `find_delimiter` need not read again.
+fn keep_unfinished(state: State, outcome: scan.ScanOutcome) -> State {
+  case outcome {
+    scan.Padded(body_until:, last_padding:) ->
+      State(
+        ..mark_read(state, last_padding),
+        padded: Some(state.read_size + body_until),
+      )
+    scan.Incomplete(body_until) ->
+      State(..mark_read(state, body_until), padded: None)
+    scan.Found(..) -> state
   }
 }
 
@@ -377,12 +454,14 @@ fn parse_part_headers(block: BitArray) -> Result(Part, MultipartError) {
   multipartkit.new_part(headers:, body: <<>>)
 }
 
-fn parse_body(state: State, body_start: Int, head: Part) -> PartOutcome {
+fn read_body(state: State, head: Part) -> Outcome {
   let limit = state.limits.max_part_bytes
-  case scan.find_delimiter(state.buffer, state.pattern, body_start) {
+  case find_delimiter(state) {
     scan.Found(body_end, kind) -> {
-      let size = body_end - body_start
-      use <- bool.guard(when: size > limit, return: Failed(PartTooLarge(limit)))
+      use <- bool.guard(
+        when: state.read_size + body_end > limit,
+        return: Failed(PartTooLarge(limit)),
+      )
       let parts_count = state.parts_count + 1
       use <- bool.guard(
         when: parts_count > state.limits.max_parts,
@@ -391,27 +470,29 @@ fn parse_body(state: State, body_start: Int, head: Part) -> PartOutcome {
       let part =
         StreamPart(
           ..from_part(head),
-          body: chunk_body(bytes.slice_or_empty(state.buffer, body_start, size)),
+          body: chunk_body(phase_bytes(state, body_end)),
         )
       let next = State(..state, parts_count:)
       case kind {
-        scan.Delimiter(after) -> PartReady(part, drop_consumed(next, after))
+        scan.Delimiter(after) ->
+          PartReady(part, start_phase(next, Headers, after))
         // The epilogue after the closing delimiter is ignored, but it still
         // counts against max_body_bytes, as in multipartkit.parse, so the
         // result does not depend on how the input was split.
         scan.Closing ->
           case drain_epilogue(next) {
             Error(error) -> Failed(error)
-            Ok(Nil) -> PartReady(part, State(..next, done: True))
+            Ok(Nil) -> PartReady(part, start_phase(next, Finished, 0))
           }
       }
     }
     // The bytes before body_until are body whatever comes next, so fail
     // as soon as they are over the limit, without pulling more chunks.
-    scan.Incomplete(body_until) ->
-      case body_until - body_start > limit {
+    scan.Incomplete(body_until) as unfinished
+    | scan.Padded(body_until:, ..) as unfinished ->
+      case state.read_size + body_until > limit {
         True -> Failed(PartTooLarge(limit))
-        False -> NeedMore
+        False -> NeedMore(keep_unfinished(state, unfinished))
       }
   }
 }
@@ -437,12 +518,6 @@ fn drain_loop(
       }
     }
   }
-}
-
-/// Drops the consumed bytes from the front of the buffer, so memory is
-/// bounded by the current part.
-fn drop_consumed(state: State, size: Int) -> State {
-  State(..state, buffer: bytes.drop(state.buffer, size), cursor: 0)
 }
 
 fn chunk_body(body: BitArray) -> Yielder(Result(BitArray, MultipartError)) {
