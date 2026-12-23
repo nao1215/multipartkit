@@ -10,6 +10,7 @@ import gleam/bit_array
 import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/set.{type Set}
 import gleam/string
@@ -146,6 +147,23 @@ fn fold_grapheme_ascii(grapheme: String) -> String {
       string.lowercase(grapheme)
     "U" | "V" | "W" | "X" | "Y" | "Z" -> string.lowercase(grapheme)
     other -> other
+  }
+}
+
+/// Internal: True when `rest` starts with a character, such as a combining
+/// mark, that forms one grapheme with the space or separator before it.
+pub fn is_joined(separator: String, rest: String) -> Bool {
+  case string.compare(rest, "\u{0300}") {
+    // No character before the first combining mark joins another one.
+    order.Lt -> False
+    order.Eq | order.Gt -> {
+      // Finding a grapheme takes time for all of the text on JavaScript.
+      let rest = case string.split_once(rest, on: separator) {
+        Ok(#(start, _)) -> start
+        Error(Nil) -> rest
+      }
+      string.first(separator <> rest) != Ok(separator)
+    }
   }
 }
 
