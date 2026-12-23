@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A header value could come back with its characters in a different order. It happened in `parse`, `stream.parse` and `new_part` when the value held a combining mark after a tab or an odd number of flag letters. `"a\t\u{301}b"` came back with the mark on the `b`.
+- A quoted `name` or `filename` that starts with a combining mark, such as `"\u{301}a"`, was rejected with `InvalidContentDisposition`, and `new_field` and `new_file` could not build one. A mark that joins the character after it, such as U+0600 before the closing quote, had the same effect. A quoted parameter of a `Content-Type` was rejected in the same way.
+- `parse_content_disposition` accepted a backslash before CR LF in a quoted string, and a closing quote with a combining mark on it did not end the value. The first is now `InvalidQuotedPair`, and text after the closing quote is `InvalidContentDisposition`.
+- On Erlang, `parse` and `stream.parse` rejected a header value that starts with a combining mark right after the `:` with `InvalidHeader`. JavaScript already accepted it.
+- `stream.parse` took time that grew with the square of the number of chunks. A body of 400 KB in chunks of 100 bytes took minutes on JavaScript and now takes a fraction of a second.
+- `stream.drain_body` slowed down in the same way for a body with thousands of chunks. It now takes time in proportion to the size.
+
 ## [0.19.1] - 2026-12-23
 
 ### Fixed
