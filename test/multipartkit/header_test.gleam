@@ -100,3 +100,10 @@ pub fn quoted_boundary_with_a_control_escape_is_invalid_test() {
   assert content_type_error(content_type)
     == Error(InvalidContentType(content_type))
 }
+
+pub fn quoted_parameter_that_starts_with_a_combining_mark_test() {
+  assert reads_boundary(
+    "multipart/form-data; x=\"\u{301}\"; y=\"\u{600}\"; boundary=b",
+    "b",
+  )
+}

@@ -1,6 +1,7 @@
+import gleam/list
 import gleam/option.{None, Some}
 import gleeunit/should
-import multipartkit.{InvalidContentDisposition}
+import multipartkit.{InvalidContentDisposition, InvalidQuotedPair}
 
 pub fn parse_form_data_basic_test() {
   let assert Ok(parsed) =
@@ -129,4 +130,54 @@ pub fn parse_filename_empty_quoted_test() {
       "form-data; name=\"upload\"; filename=\"\"",
     )
   parsed.filename |> should.equal(Some(""))
+}
+
+// Characters that join a separator into one grapheme --------------------------
+
+pub fn quoted_value_that_starts_or_ends_with_a_joining_character_test() {
+  use value <- list.each([
+    // Combining marks join the quote before them.
+    "\u{301}", "\u{301}a", "\u{200d}a", "\u{fe0f}",
+    // A prepended mark joins the quote or the backslash after it.
+    "\u{600}", "a\u{600}", "\u{600}\u{301}",
+  ])
+  let header =
+    "form-data; name=\"" <> value <> "\"; filename=\"" <> value <> "\""
+  let assert Ok(parsed) = multipartkit.parse_content_disposition(header)
+  assert parsed.name == Some(value)
+  assert parsed.filename == Some(value)
+  assert parsed.parameters == [#("name", value), #("filename", value)]
+}
+
+pub fn quoted_pair_next_to_a_joining_character_test() {
+  let name = fn(quoted) {
+    let assert Ok(parsed) =
+      multipartkit.parse_content_disposition(
+        "form-data; name=\"" <> quoted <> "\"",
+      )
+    parsed.name
+  }
+  assert name("\\\u{301}") == Some("\u{301}")
+  assert name("a\u{600}\\\"b") == Some("a\u{600}\"b")
+  assert name("a\\\"\u{301}b") == Some("a\"\u{301}b")
+  assert name("a\\\\\u{301}b") == Some("a\\\u{301}b")
+}
+
+pub fn closing_quote_before_a_combining_mark_ends_the_value_test() {
+  use value <- list.each([
+    "form-data; name=\"a\"\u{301}", "form-data; name=\"a\"\u{301}\"",
+    "form-data; name=\"a\"\u{301}; filename=\"b\"",
+  ])
+  assert multipartkit.parse_content_disposition(value)
+    == Error(InvalidContentDisposition(value))
+}
+
+pub fn quoted_pair_of_a_line_break_is_invalid_test() {
+  // CR LF is one grapheme, but the escape covers the CR only.
+  use value <- list.each([
+    "form-data; name=\"\\\r\n\"", "form-data; name=\"\\\r\"",
+    "form-data; name=\"\\\n\"",
+  ])
+  assert multipartkit.parse_content_disposition(value)
+    == Error(InvalidQuotedPair(value))
 }

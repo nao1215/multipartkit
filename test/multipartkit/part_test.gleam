@@ -1,3 +1,4 @@
+import gleam/list
 import gleam/option.{None, Some}
 import gleeunit/should
 import multipartkit.{
@@ -199,4 +200,52 @@ pub fn escaped_names_build_parts_that_parse_back_unchanged_test() {
   multipartkit.name(field_part) |> should.equal(Some("note%0D%0AX-Injected: 1"))
   multipartkit.header(field_part, "x-injected") |> should.equal(Error(Nil))
   multipartkit.filename(file_part) |> should.equal(Some("say %22hi%22.txt"))
+}
+
+fn header_value_after_new_part(value: String) -> String {
+  let assert Ok(part) = multipartkit.new_part([#("X", value)], <<>>)
+  let assert Ok(kept) = multipartkit.header(part, "X")
+  kept
+}
+
+pub fn new_part_keeps_the_order_of_characters_in_a_value_test() {
+  use value <- list.each([
+    // A mark after a tab stands alone, and must not move onto the "b".
+    "a\t\u{301}b",
+    // Three regional indicators: a flag and a letter, in this order only.
+    "\u{1F1EF}\u{1F1F5}\u{1F1FA}",
+    "\u{1F1EF}\u{1F1F5}\u{1F1FA}\u{1F1F8}\u{1F1EC}", "\u{301}", "\u{200d}a",
+    "\u{600}a",
+  ])
+  assert header_value_after_new_part(value) == value
+  assert header_value_after_new_part(" \t" <> value <> "\t ") == value
+}
+
+pub fn new_part_trims_spaces_and_tabs_only_test() {
+  assert header_value_after_new_part("") == ""
+  assert header_value_after_new_part(" ") == ""
+  assert header_value_after_new_part("\t \t") == ""
+  assert header_value_after_new_part("a \t") == "a"
+  assert header_value_after_new_part("a\t") == "a"
+  assert header_value_after_new_part(" a\tb ") == "a\tb"
+  assert header_value_after_new_part("\u{a0}a\u{a0}") == "\u{a0}a\u{a0}"
+}
+
+pub fn allowed_content_types_ignores_ascii_case_only_test() {
+  let assert Ok(part) =
+    multipartkit.new_part([#("Content-Type", "Image/AZ[\u{301}Z\u{301}")], <<>>)
+  assert multipartkit.allowed_content_types(part, ["image/az[\u{301}z\u{301}"])
+    == Ok(part)
+  // `[` and `{`, and `@` and the backtick, differ as an upper case letter and
+  // its lower case one do. The Kelvin sign is no ASCII `k`.
+  use #(actual, allowed) <- list.each([
+    #("a/[", "a/{"),
+    #("a/@", "a/`"),
+    #("a/\u{212A}", "a/k"),
+    #("a/bc", "a/bd"),
+    #("a/bc", "a/bcd"),
+  ])
+  let assert Ok(part) = multipartkit.new_part([#("Content-Type", actual)], <<>>)
+  assert multipartkit.allowed_content_types(part, [allowed])
+    == Error(multipartkit.DisallowedContentType(actual))
 }

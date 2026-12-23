@@ -1,15 +1,10 @@
 //// Internal: shared text-grammar primitives used by the Content-Type and
 //// Content-Disposition parsers and the boundary check.
 ////
-//// These helpers operate on `String` values (which are UTF-8 in Gleam) but
-//// only ever inspect ASCII bytes in this library. Non-ASCII content inside
-//// header values is preserved verbatim by quoted-string handling.
-////
-//// The readers take the input as a list of graphemes, from
-//// `string.to_graphemes`. On JavaScript each `string.pop_grapheme` copies the
-//// whole rest of the string, so popping one at a time takes time and memory
-//// quadratic in the length. A separator with a combining mark on it is not
-//// the separator, and no value can start with the mark, so it is an error.
+//// The readers take the UTF-8 bytes of the input. Every character they look
+//// for is ASCII, and no byte of a longer character is, so a value is cut out
+//// whole. They do not work on graphemes: a combining mark at the start of a
+//// quoted value joins the quote before it, and the quote would not be found.
 
 import gleam/bit_array
 import gleam/bool
@@ -20,9 +15,9 @@ import gleam/set.{type Set}
 import gleam/string
 
 /// Internal: Skip leading optional whitespace (spaces and tabs) per RFC 7230.
-pub fn skip_ows(input: List(String)) -> List(String) {
+pub fn skip_ows(input: BitArray) -> BitArray {
   case input {
-    [" ", ..rest] | ["\t", ..rest] -> skip_ows(rest)
+    <<" ":utf8, rest:bytes>> | <<"\t":utf8, rest:bytes>> -> skip_ows(rest)
     _ -> input
   }
 }
@@ -30,43 +25,45 @@ pub fn skip_ows(input: List(String)) -> List(String) {
 /// Internal: Read a `token` (RFC 7230) from the head of `input` and return
 /// `#(token, rest)`. The token is empty if the head does not start with a
 /// token char.
-pub fn read_token(input: List(String)) -> #(String, List(String)) {
-  read_token_loop(input, "")
+pub fn read_token(input: BitArray) -> #(String, BitArray) {
+  read_token_loop(input, input, 0)
 }
 
 fn read_token_loop(
-  input: List(String),
-  acc: String,
-) -> #(String, List(String)) {
-  case input {
-    [grapheme, ..rest] ->
-      case is_token_char(grapheme) {
-        True -> read_token_loop(rest, acc <> grapheme)
-        False -> #(acc, input)
+  start: BitArray,
+  remaining: BitArray,
+  size: Int,
+) -> #(String, BitArray) {
+  case remaining {
+    <<byte, rest:bytes>> ->
+      case is_token_byte(byte) {
+        True -> read_token_loop(start, rest, size + 1)
+        False -> #(take(start, size), remaining)
       }
-    [] -> #(acc, input)
+    _ -> #(take(start, size), remaining)
   }
 }
 
-fn is_token_char(grapheme: String) -> Bool {
-  case grapheme {
-    "!" | "#" | "$" | "%" | "&" | "'" | "*" | "+" | "-" | "." -> True
-    "^" | "_" | "`" | "|" | "~" -> True
-    other -> is_alnum(other)
+/// The first `size` bytes of `input`, which end at a character boundary.
+fn take(input: BitArray, size: Int) -> String {
+  bit_array.slice(input, 0, size)
+  |> result.try(bit_array.to_string)
+  |> result.unwrap("")
+}
+
+fn is_token_byte(byte: Int) -> Bool {
+  case byte {
+    // ! # $ % & ' * + - . ^ _ ` | ~
+    0x21 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x2A | 0x2B | 0x2D | 0x2E -> True
+    0x5E | 0x5F | 0x60 | 0x7C | 0x7E -> True
+    _ -> is_alnum(byte)
   }
 }
 
-fn is_alnum(grapheme: String) -> Bool {
-  case grapheme {
-    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" -> True
-    "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" -> True
-    "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" -> True
-    "u" | "v" | "w" | "x" | "y" | "z" -> True
-    "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" -> True
-    "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T" -> True
-    "U" | "V" | "W" | "X" | "Y" | "Z" -> True
-    _ -> False
-  }
+fn is_alnum(byte: Int) -> Bool {
+  { byte >= 0x61 && byte <= 0x7A }
+  || { byte >= 0x41 && byte <= 0x5A }
+  || { byte >= 0x30 && byte <= 0x39 }
 }
 
 /// Internal: Why `parse_parameters` failed.
@@ -88,10 +85,10 @@ pub type QuotedFault {
 /// return `#(value, rest)`, with the quotes and escapes of a quoted-string
 /// removed.
 fn read_token_or_quoted(
-  input: List(String),
-) -> Result(#(String, List(String)), QuotedFault) {
+  input: BitArray,
+) -> Result(#(String, BitArray), QuotedFault) {
   case input {
-    ["\"", ..rest] -> read_quoted_loop(rest, "")
+    <<"\"":utf8, rest:bytes>> -> read_quoted_loop(rest, rest, 0, "")
     _ ->
       case read_token(input) {
         #("", _) -> Error(QuotedSyntax)
@@ -100,30 +97,36 @@ fn read_token_or_quoted(
   }
 }
 
+/// `value` is what was read up to the last escape, and the `size` bytes from
+/// `start` to `remaining` follow it.
 fn read_quoted_loop(
-  input: List(String),
-  acc: String,
-) -> Result(#(String, List(String)), QuotedFault) {
-  case input {
-    [] | ["\\"] -> Error(QuotedSyntax)
-    ["\"", ..rest] -> Ok(#(acc, rest))
-    ["\\", escaped, ..rest] ->
-      case is_quotable(escaped) {
-        True -> read_quoted_loop(rest, acc <> escaped)
-        False -> Error(QuotedPairInvalid)
+  start: BitArray,
+  remaining: BitArray,
+  size: Int,
+  value: String,
+) -> Result(#(String, BitArray), QuotedFault) {
+  case remaining {
+    <<"\"":utf8, rest:bytes>> -> Ok(#(value <> take(start, size), rest))
+    <<"\\":utf8, escaped:bytes>> ->
+      case escaped {
+        <<byte, rest:bytes>> ->
+          case is_quotable(byte) {
+            True ->
+              read_quoted_loop(escaped, rest, 1, value <> take(start, size))
+            False -> Error(QuotedPairInvalid)
+          }
+        _ -> Error(QuotedSyntax)
       }
-    [grapheme, ..rest] -> read_quoted_loop(rest, acc <> grapheme)
+    <<_, rest:bytes>> -> read_quoted_loop(start, rest, size + 1, value)
+    _ -> Error(QuotedSyntax)
   }
 }
 
-/// Whether RFC 9110 §5.6.4 allows `\` before `grapheme` in a quoted-string:
-/// a tab, a space, printable ASCII or anything outside ASCII, so no other
-/// control character.
-fn is_quotable(grapheme: String) -> Bool {
-  case bit_array.from_string(grapheme) {
-    <<byte>> -> byte == 0x09 || { byte >= 0x20 && byte != 0x7F }
-    _ -> True
-  }
+/// Whether RFC 9110 §5.6.4 allows `\` before `byte` in a quoted-string: a
+/// tab, a space, printable ASCII or a byte outside ASCII, so no other control
+/// character.
+fn is_quotable(byte: Int) -> Bool {
+  byte == 0x09 || { byte >= 0x20 && byte != 0x7F }
 }
 
 /// Internal: Lowercase ASCII A-Z; preserve all other code points. Used in
@@ -147,8 +150,28 @@ fn fold_grapheme_ascii(grapheme: String) -> String {
 }
 
 /// Internal: ASCII case-insensitive equality.
-pub fn equals_ci(a: String, b: String) -> Bool {
-  ascii_lowercase(a) == ascii_lowercase(b)
+pub fn equals_ci(left: String, right: String) -> Bool {
+  left == right
+  || equal_bytes_ci(bit_array.from_string(left), bit_array.from_string(right))
+}
+
+fn equal_bytes_ci(left: BitArray, right: BitArray) -> Bool {
+  case left, right {
+    <<x, left:bytes>>, <<y, right:bytes>> ->
+      case lowercase_byte(x) == lowercase_byte(y) {
+        True -> equal_bytes_ci(left, right)
+        False -> False
+      }
+    <<>>, <<>> -> True
+    _, _ -> False
+  }
+}
+
+fn lowercase_byte(byte: Int) -> Int {
+  case byte {
+    _ if byte >= 0x41 && byte <= 0x5A -> byte + 32
+    _ -> byte
+  }
 }
 
 /// Internal: Return the value of the first pair whose key equals `key`
@@ -176,14 +199,14 @@ pub fn find_ci(
 /// RFC 6838 §4.3 and RFC 6266 §4.1 make it an error, and two parsers that
 /// pick different copies would read different values.
 pub fn parse_parameters(
-  input: List(String),
+  input: BitArray,
   spaced_equals spaced_equals: Bool,
 ) -> Result(List(#(String, String)), QuotedFault) {
   parameters_loop(input, spaced_equals, [], set.new())
 }
 
 fn parameters_loop(
-  input: List(String),
+  input: BitArray,
   spaced_equals: Bool,
   parameters: List(#(String, String)),
   // The lowercased names in `parameters`, to find a repeat in linear time.
@@ -213,15 +236,15 @@ fn parameters_loop(
 /// Reads the next `; key=value`, skipping empty parameters. `None` at the
 /// end of the input.
 fn next_parameter(
-  input: List(String),
+  input: BitArray,
   spaced_equals: Bool,
-) -> Result(Option(#(#(String, String), List(String))), QuotedFault) {
+) -> Result(Option(#(#(String, String), BitArray)), QuotedFault) {
   case skip_ows(input) {
-    [] -> Ok(None)
-    [";", ..rest] ->
+    <<>> -> Ok(None)
+    <<";":utf8, rest:bytes>> ->
       case skip_ows(rest) {
-        [] -> Ok(None)
-        [";", ..] as rest -> next_parameter(rest, spaced_equals)
+        <<>> -> Ok(None)
+        <<";":utf8, _:bytes>> as rest -> next_parameter(rest, spaced_equals)
         rest -> parse_parameter(rest, spaced_equals) |> result.map(Some)
       }
     _ -> Error(QuotedSyntax)
@@ -229,9 +252,9 @@ fn next_parameter(
 }
 
 fn parse_parameter(
-  input: List(String),
+  input: BitArray,
   spaced_equals: Bool,
-) -> Result(#(#(String, String), List(String)), QuotedFault) {
+) -> Result(#(#(String, String), BitArray), QuotedFault) {
   let skip = case spaced_equals {
     True -> skip_ows
     False -> fn(input) { input }
@@ -240,7 +263,7 @@ fn parse_parameter(
     #("", _) -> Error(QuotedSyntax)
     #(key, rest) ->
       case skip(rest) {
-        ["=", ..rest] -> {
+        <<"=":utf8, rest:bytes>> -> {
           use #(value, rest) <- result.try(read_token_or_quoted(skip(rest)))
           Ok(#(#(key, value), rest))
         }
@@ -263,7 +286,7 @@ pub fn boundary(
   invalid invalid: fn(String) -> error,
 ) -> Result(String, error) {
   use #(media_type, rest) <- result.try(
-    parse_media_type(skip_ows(string.to_graphemes(content_type)))
+    parse_media_type(skip_ows(bit_array.from_string(content_type)))
     |> result.replace_error(malformed(content_type)),
   )
   use <- bool.guard(
@@ -284,12 +307,10 @@ pub fn boundary(
   }
 }
 
-fn parse_media_type(
-  input: List(String),
-) -> Result(#(String, List(String)), Nil) {
+fn parse_media_type(input: BitArray) -> Result(#(String, BitArray), Nil) {
   case read_token(input) {
     #("", _) -> Error(Nil)
-    #(type_, ["/", ..rest]) ->
+    #(type_, <<"/":utf8, rest:bytes>>) ->
       case read_token(rest) {
         #("", _) -> Error(Nil)
         #(subtype, tail) -> Ok(#(type_ <> "/" <> subtype, tail))
@@ -306,17 +327,27 @@ fn is_multipart(media_type: String) -> Bool {
 /// `boundary` grammar: 1 to 70 `bchars`, not ending in a space. The parser
 /// and both encoders use this, so they accept the same boundaries.
 pub fn is_valid_boundary(value: String) -> Bool {
-  let length = string.length(value)
-  length >= 1
-  && length <= 70
-  && !string.ends_with(value, " ")
-  && list.all(string.to_graphemes(value), is_bchar)
+  let bytes = bit_array.from_string(value)
+  let size = bit_array.byte_size(bytes)
+  size >= 1 && size <= 70 && !string.ends_with(value, " ") && all_bchars(bytes)
 }
 
-fn is_bchar(grapheme: String) -> Bool {
-  case grapheme {
-    "'" | "(" | ")" | "+" | "_" | "," | "-" | "." -> True
-    "/" | ":" | "=" | "?" | " " -> True
-    other -> is_alnum(other)
+fn all_bchars(bytes: BitArray) -> Bool {
+  case bytes {
+    <<byte, rest:bytes>> ->
+      case is_bchar(byte) {
+        True -> all_bchars(rest)
+        False -> False
+      }
+    _ -> True
+  }
+}
+
+fn is_bchar(byte: Int) -> Bool {
+  case byte {
+    // ' ( ) + , - . / : = ? _ and space
+    0x27 | 0x28 | 0x29 | 0x2B | 0x2C | 0x2D | 0x2E | 0x2F -> True
+    0x3A | 0x3D | 0x3F | 0x5F | 0x20 -> True
+    _ -> is_alnum(byte)
   }
 }

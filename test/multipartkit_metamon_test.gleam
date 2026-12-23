@@ -1,5 +1,6 @@
 import gleam/list
 import gleam/option.{Some}
+import gleam/string
 import metamon
 import metamon/generator
 import multipartkit
@@ -140,6 +141,55 @@ pub fn new_file_rejects_breaking_bytes_in_filename_test() -> Nil {
           "Content-Disposition",
           filename,
         ))
+    },
+  )
+}
+
+// ---------- values with any character ----------
+
+/// Characters that join the one before or after them into one grapheme, with
+/// the ones that have a meaning in a header.
+fn joining_text_generator() -> generator.Generator(String) {
+  generator.list_of(
+    generator.element_of([
+      "a", "B", " ", "\t", ";", "=", ":", "\"", "\\", "%", "\u{301}", "\u{200d}",
+      "\u{600}", "\u{fe0f}", "\u{1F1EF}", "\u{1F1F5}", "\u{1100}", "\u{1161}",
+      "\u{1F468}",
+    ]),
+    length: generator.range(from: 0, to: 10),
+  )
+  |> generator.map(string.concat)
+}
+
+pub fn header_value_between_letters_is_kept_test() -> Nil {
+  metamon.forall(joining_text_generator(), fn(text) {
+    let value = "a" <> text <> "b"
+    let assert Ok(part) = multipartkit.new_part([#("X", value)], <<>>)
+    assert multipartkit.header(part, "X") == Ok(value)
+    let assert Ok(body) = multipartkit.encode([part], "b")
+    assert multipartkit.parse(
+        body,
+        "multipart/mixed; boundary=b",
+        multipartkit.default_limits,
+      )
+      == Ok([part])
+  })
+}
+
+pub fn any_name_and_filename_round_trip_test() -> Nil {
+  metamon.forall(
+    generator.tuple2(joining_text_generator(), joining_text_generator()),
+    fn(input) {
+      let #(text, filename) = input
+      // The name must not be blank.
+      let name = text <> "\u{301}"
+      let assert Ok(part) =
+        multipartkit.new_file(name:, filename:, content_type: "a/b", body: <<>>)
+      assert multipartkit.name(part) == Some(name)
+      assert multipartkit.filename(part) == Some(filename)
+      let #(content_type, body) = multipartkit.encode_form([part])
+      assert multipartkit.parse(body, content_type, multipartkit.default_limits)
+        == Ok([part])
     },
   )
 }

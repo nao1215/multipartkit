@@ -1,4 +1,6 @@
+import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleeunit/should
 import multipartkit
 
@@ -220,4 +222,22 @@ pub fn parse_browser_escaped_names_keeps_them_and_the_headers_test() {
   multipartkit.filename(file_part) |> should.equal(Some(filename))
   multipartkit.content_type(file_part) |> should.equal(Some("text/plain"))
   multipartkit.body(file_part) |> should.equal(<<"file":utf8>>)
+}
+
+pub fn header_value_that_starts_with_a_combining_mark_test() {
+  let parse_header = fn(line) {
+    multipartkit.parse(
+      <<"--b\r\n", line:utf8, "\r\n\r\nx\r\n--b--">>,
+      "multipart/mixed; boundary=b",
+      multipartkit.default_limits,
+    )
+    |> result.map(list.map(_, multipartkit.headers))
+  }
+  assert parse_header("X:\u{301}a") == Ok([[#("X", "\u{301}a")]])
+  // The first colon ends the name, also when the mark joins it.
+  assert parse_header("X:\u{301}a: b") == Ok([[#("X", "\u{301}a: b")]])
+  use line <- list.each([
+    ":\u{301}a", "X\u{301}:a", "X Y:\u{301}a", "\u{301}:a", "X\u{301}",
+  ])
+  assert parse_header(line) == Error(multipartkit.InvalidHeader(line))
 }

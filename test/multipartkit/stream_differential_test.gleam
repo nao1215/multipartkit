@@ -411,6 +411,45 @@ pub fn stream_result_does_not_depend_on_the_split_test() -> Nil {
   )
 }
 
+/// Every split of a few messages into two, and into single bytes with empty
+/// chunks between them, at the limits where the result changes.
+pub fn every_split_matches_buffered_test() -> Nil {
+  let content_type = "multipart/mixed; boundary=\"b  c\""
+  use body <- list.each([
+    <<"pre\r\n--b  c \t\r\nA: 1\r\n 2\r\n\r\nx\r\n--b  c\n\n\r\n--b  c--">>,
+    // Padding that turns out to be body, with and without a CR at its end.
+    <<
+      "--b  c\n\nx\r\n--b  c  --b  c\n--b  c \t\rz\n--b  c \r\n\r\n\r\n--b  c--\r\n",
+    >>,
+    <<"--b  c  x\n--b  c \n\n\n--b  c-\n--b  c \t \n\n--b  c">>,
+    <<"\n--b  c\r\n\r\r\n\r\n\r\r\n\r\n--b  c--">>,
+  ])
+  let size = bit_array.byte_size(body)
+  let one_byte_each =
+    chunk(body, [1]) |> list.flat_map(fn(byte) { [<<>>, byte] })
+  use #(max_body, max_part, max_header) <- list.each(limits_up_to(size))
+  let limits =
+    multipartkit.Limits(
+      max_body_bytes: max_body,
+      max_part_bytes: max_part,
+      max_parts: 10,
+      max_header_bytes: max_header,
+    )
+  let expected = buffered(body, content_type, limits)
+  assert streamed(one_byte_each, content_type, limits) == expected
+  use at <- list.each([1, 2, 3, 5, 8, 13, 21, 34])
+  assert streamed(chunk(body, [at, size]), content_type, limits) == expected
+}
+
+/// Limits that end at each byte of a message of `size` bytes, one at a time.
+fn limits_up_to(size: Int) -> List(#(Int, Int, Int)) {
+  list.repeat(Nil, size + 1)
+  |> list.index_map(fn(_, limit) {
+    [#(limit, 1000, 1000), #(1000, limit, 1000), #(1000, 1000, limit)]
+  })
+  |> list.flatten
+}
+
 // ---------- Content-Type ----------
 
 // `multipartkit` and `multipartkit/stream` each pass their own errors to the
