@@ -219,3 +219,17 @@ pub fn long_extended_value_is_decoded_like_a_short_one_test() {
   let assert Ok(parsed) = multipartkit.parse_content_disposition(value)
   assert parsed.filename == expected
 }
+
+pub fn charset_of_an_extended_value_must_match_as_a_whole_test() {
+  use charset <- list.each([
+    "",
+    "UTF",
+    "UTF-",
+    "UTF-88",
+    "ISO-8859-",
+    "ISO-8859-15",
+  ])
+  let value = "form-data; filename=b; filename*=" <> charset <> "''a"
+  let assert Ok(parsed) = multipartkit.parse_content_disposition(value)
+  assert parsed.filename == Some("b")
+}
