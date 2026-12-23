@@ -5,6 +5,7 @@
 //// only ever inspect ASCII bytes in this library. Non-ASCII content inside
 //// header values is preserved verbatim by quoted-string handling.
 
+import gleam/bit_array
 import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -102,7 +103,7 @@ fn read_quoted_loop(
       case string.pop_grapheme(rest) {
         Error(_) -> Error(QuotedSyntax)
         Ok(#(escaped, after)) ->
-          case is_valid_quoted_pair_second_char(escaped) {
+          case is_quotable(escaped) {
             True -> read_quoted_loop(after, acc <> escaped)
             False -> Error(QuotedPairInvalid)
           }
@@ -111,49 +112,12 @@ fn read_quoted_loop(
   }
 }
 
-/// Internal: RFC 7230 §3.2.6 — the second character of a quoted-pair
-/// must be `HTAB / SP / VCHAR / obs-text`. `HTAB` is `%x09`, `SP` is
-/// `%x20`, `VCHAR` is `%x21-7E`, `obs-text` is `%x80-FF`. Excluded
-/// here are `NUL` (`%x00`), other `%x01-08`, `LF` (`%x0A`), `CR`
-/// (`%x0D`), the remaining `%x0B-1F` control bytes, and `DEL`
-/// (`%x7F`). Non-ASCII graphemes (any code point ≥ U+0080) are
-/// permitted as `obs-text`.
-fn is_valid_quoted_pair_second_char(grapheme: String) -> Bool {
-  case grapheme {
-    "\t" -> True
-    " " -> True
-    "\u{0000}" -> False
-    "\u{0001}" -> False
-    "\u{0002}" -> False
-    "\u{0003}" -> False
-    "\u{0004}" -> False
-    "\u{0005}" -> False
-    "\u{0006}" -> False
-    "\u{0007}" -> False
-    "\u{0008}" -> False
-    "\n" -> False
-    "\u{000B}" -> False
-    "\u{000C}" -> False
-    "\r" -> False
-    "\u{000E}" -> False
-    "\u{000F}" -> False
-    "\u{0010}" -> False
-    "\u{0011}" -> False
-    "\u{0012}" -> False
-    "\u{0013}" -> False
-    "\u{0014}" -> False
-    "\u{0015}" -> False
-    "\u{0016}" -> False
-    "\u{0017}" -> False
-    "\u{0018}" -> False
-    "\u{0019}" -> False
-    "\u{001A}" -> False
-    "\u{001B}" -> False
-    "\u{001C}" -> False
-    "\u{001D}" -> False
-    "\u{001E}" -> False
-    "\u{001F}" -> False
-    "\u{007F}" -> False
+/// Whether RFC 9110 §5.6.4 allows `\` before `grapheme` in a quoted-string:
+/// a tab, a space, printable ASCII or anything outside ASCII, so no other
+/// control character.
+fn is_quotable(grapheme: String) -> Bool {
+  case bit_array.from_string(grapheme) {
+    <<byte>> -> byte == 0x09 || { byte >= 0x20 && byte != 0x7F }
     _ -> True
   }
 }
@@ -169,32 +133,11 @@ pub fn ascii_lowercase(input: String) -> String {
 
 fn fold_grapheme_ascii(grapheme: String) -> String {
   case grapheme {
-    "A" -> "a"
-    "B" -> "b"
-    "C" -> "c"
-    "D" -> "d"
-    "E" -> "e"
-    "F" -> "f"
-    "G" -> "g"
-    "H" -> "h"
-    "I" -> "i"
-    "J" -> "j"
-    "K" -> "k"
-    "L" -> "l"
-    "M" -> "m"
-    "N" -> "n"
-    "O" -> "o"
-    "P" -> "p"
-    "Q" -> "q"
-    "R" -> "r"
-    "S" -> "s"
-    "T" -> "t"
-    "U" -> "u"
-    "V" -> "v"
-    "W" -> "w"
-    "X" -> "x"
-    "Y" -> "y"
-    "Z" -> "z"
+    "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" ->
+      string.lowercase(grapheme)
+    "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T" ->
+      string.lowercase(grapheme)
+    "U" | "V" | "W" | "X" | "Y" | "Z" -> string.lowercase(grapheme)
     other -> other
   }
 }

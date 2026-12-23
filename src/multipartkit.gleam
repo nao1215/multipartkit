@@ -15,7 +15,7 @@ import multipartkit/internal/bytes
 import multipartkit/internal/disposition
 import multipartkit/internal/headers as header_block
 import multipartkit/internal/scan
-import multipartkit/internal/text.{QuotedPairInvalid, QuotedSyntax}
+import multipartkit/internal/text
 
 // Types -----------------------------------------------------------------------
 
@@ -323,24 +323,17 @@ fn from_headers(
   body: BitArray,
 ) -> Result(Part, MultipartError) {
   let content_type = option.from_result(text.find_ci(headers, "content-type"))
+  let part = Part(headers:, name: None, filename: None, content_type:, body:)
   case text.find_ci(headers, "content-disposition") {
-    Error(Nil) ->
-      Ok(Part(headers:, name: None, filename: None, content_type:, body:))
+    Error(Nil) -> Ok(part)
     Ok(value) -> {
-      use parsed <- result.try(parse_content_disposition(value))
+      use parsed <- result.map(parse_content_disposition(value))
       // Only form-data parts have a field name. An `attachment` part keeps
       // its headers, but `field` and `file` do not see it.
       case parsed.disposition {
         "form-data" ->
-          Ok(Part(
-            headers:,
-            name: parsed.name,
-            filename: parsed.filename,
-            content_type:,
-            body:,
-          ))
-        _ ->
-          Ok(Part(headers:, name: None, filename: None, content_type:, body:))
+          Part(..part, name: parsed.name, filename: parsed.filename)
+        _ -> part
       }
     }
   }
@@ -628,8 +621,8 @@ pub fn parse_content_disposition(
         text.parse_parameters(rest, spaced_equals: True)
         |> result.map_error(fn(fault) {
           case fault {
-            QuotedPairInvalid -> InvalidQuotedPair(value)
-            QuotedSyntax -> invalid
+            text.QuotedPairInvalid -> InvalidQuotedPair(value)
+            text.QuotedSyntax -> invalid
           }
         }),
       )
