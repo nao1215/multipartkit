@@ -151,6 +151,80 @@ fn fold_grapheme_ascii(grapheme: String) -> String {
   }
 }
 
+/// Internal: `string.trim` in linear time. Looking at the end first is also
+/// faster on Erlang.
+pub fn trim(text: String) -> String {
+  let text = trim_start(text)
+  case ends_with_whitespace(text) {
+    True -> trim_end(text)
+    False -> text
+  }
+}
+
+fn trim_start(text: String) -> String {
+  case string.compare(text, "!"), string.compare(text, "\u{0080}") {
+    // It starts with a printable ASCII character, the usual case.
+    order.Gt, order.Lt -> text
+    _, _ -> string.trim_start(text)
+  }
+}
+
+/// Whether `text` ends with one of the characters that `string.trim` drops.
+fn ends_with_whitespace(text: String) -> Bool {
+  string.ends_with(text, " ")
+  || string.ends_with(text, "\t")
+  || string.ends_with(text, "\n")
+  || string.ends_with(text, "\u{000B}")
+  || string.ends_with(text, "\f")
+  || string.ends_with(text, "\r")
+  || string.ends_with(text, "\u{0085}")
+  || string.ends_with(text, "\u{200E}")
+  || string.ends_with(text, "\u{200F}")
+  || string.ends_with(text, "\u{2028}")
+  || string.ends_with(text, "\u{2029}")
+}
+
+/// `string.trim_end` on JavaScript reads the rest of a run of spaces at each
+/// space, so this cuts the text at its spaces instead.
+@external(erlang, "string", "trim")
+fn trim_end(text: String) -> String {
+  let text = case string.ends_with(text, " ") {
+    True -> drop_spaces(text, " ")
+    False -> text
+  }
+  let text = case string.ends_with(text, "\t") {
+    True -> drop_spaces(text, "\t")
+    False -> text
+  }
+  case ends_with_whitespace(text) {
+    True -> drop_end_whitespace(text)
+    False -> text
+  }
+}
+
+fn drop_spaces(text: String, space: String) -> String {
+  case string.split_once(text, on: space) {
+    // The usual case, one space at the end.
+    Ok(#(before, "")) -> before
+    _ ->
+      string.split(text, on: space)
+      |> list.reverse
+      |> list.drop_while(string.is_empty)
+      |> list.reverse
+      |> string.join(space)
+  }
+}
+
+fn drop_end_whitespace(text: String) -> String {
+  string.to_utf_codepoints(text)
+  |> list.reverse
+  |> list.drop_while(fn(codepoint) {
+    ends_with_whitespace(string.from_utf_codepoints([codepoint]))
+  })
+  |> list.reverse
+  |> string.from_utf_codepoints
+}
+
 /// Internal: True when `rest` starts with a character, such as a combining
 /// mark, that forms one grapheme with the space or separator before it.
 pub fn is_joined(separator: String, rest: String) -> Bool {
@@ -171,7 +245,13 @@ pub fn is_joined(separator: String, rest: String) -> Bool {
 /// Internal: ASCII case-insensitive equality.
 pub fn equals_ci(left: String, right: String) -> Bool {
   left == right
-  || equal_bytes_ci(bit_array.from_string(left), bit_array.from_string(right))
+  || {
+    let left = bit_array.from_string(left)
+    let right = bit_array.from_string(right)
+    // Changing the case of an ASCII letter does not change the size.
+    bit_array.byte_size(left) == bit_array.byte_size(right)
+    && equal_bytes_ci(left, right)
+  }
 }
 
 /// Internal: `equals_ci` for UTF-8 bytes.

@@ -90,3 +90,34 @@ pub fn space_with_a_combining_mark_is_not_trimmed_from_a_media_type_test() {
   let part = build_part(Some("\u{301}a/b"))
   assert multipartkit.allowed_content_types(part, [" \t\u{301}a/b"]) == Ok(part)
 }
+
+pub fn whitespace_around_a_media_type_is_trimmed_test() {
+  let part = build_part(Some("image/png"))
+  use space <- list.each([
+    " ", "\t", "\n", "\u{b}", "\f", "\r", "\u{85}", "\u{200e}", "\u{200f}",
+    "\u{2028}", "\u{2029}",
+  ])
+  use entry <- list.each([
+    space <> "image/png",
+    "image/png" <> space,
+    "image/png" <> space <> ";a=b",
+    "image/png " <> space <> " " <> space,
+    "image/png" <> space <> " " <> space <> "\t",
+  ])
+  assert multipartkit.allowed_content_types(part, [entry]) == Ok(part)
+}
+
+pub fn whitespace_before_the_last_characters_is_not_trimmed_test() {
+  let part = build_part(Some("image/png"))
+  use space <- list.each([" ", "\t", " \t ", "\t \u{85}", "\u{200e} "])
+  assert multipartkit.allowed_content_types(part, ["image/png" <> space <> "x"])
+    == Error(DisallowedContentType("image/png"))
+}
+
+pub fn whitespace_inside_a_media_type_is_kept_test() {
+  let part = build_part(Some("\u{FEFF}a \t b\u{a0} \t ;c"))
+  assert multipartkit.allowed_content_types(part, ["\u{FEFF}a \t b\u{a0}"])
+    == Ok(part)
+  assert multipartkit.allowed_content_types(part, ["\u{FEFF}a b\u{a0}"])
+    != Ok(part)
+}

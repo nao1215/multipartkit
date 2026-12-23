@@ -147,6 +147,27 @@ pub fn long_extended_filename_is_decoded_in_linear_time_test() {
   assert { parsed.filename == Some(decoded) }
 }
 
+pub fn content_type_with_a_long_run_of_spaces_takes_linear_time_test() {
+  use <- assert_takes_less_than_five_seconds
+  let spaces = string.repeat(" ", 200_000)
+  let assert Ok(png) =
+    multipartkit.new_part([#("Content-Type", "image/png")], <<>>)
+  use #(value, is_png) <- list.each([
+    #("image/png" <> spaces <> "x", False),
+    #("image/png" <> spaces <> "x ;a=b", False),
+    #("image/png" <> spaces <> "\t;a=b", True),
+    #(spaces <> "image/png\t" <> spaces <> ";a=b", True),
+  ])
+  let assert Ok(part) = multipartkit.new_part([#("Content-Type", value)], <<>>)
+  assert {
+    result.is_ok(multipartkit.allowed_content_types(part, ["image/png"]))
+    == is_png
+  }
+  assert {
+    result.is_ok(multipartkit.allowed_content_types(png, [value])) == is_png
+  }
+}
+
 // Chunks ----------------------------------------------------------------------
 
 pub fn stream_part_body_in_many_chunks_test() {

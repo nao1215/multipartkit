@@ -780,11 +780,11 @@ pub fn allowed_content_types(
 
 fn strip_parameters(value: String) -> String {
   let media_type = before_parameters(value, [])
-  let trimmed = string.trim(media_type)
+  let trimmed = text.trim(media_type)
   case trimmed == media_type {
     True -> media_type
     False ->
-      // `string.trim` keeps a space with a combining mark on Erlang only.
+      // `text.trim` keeps a space with a combining mark on Erlang only.
       case
         text.is_joined(" ", trimmed)
         && string.contains(media_type, " " <> trimmed)
