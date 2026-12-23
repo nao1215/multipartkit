@@ -262,16 +262,15 @@ pub fn equals_ci(left: String, right: String) -> Bool {
   }
 }
 
-/// Internal: `equals_ci` for UTF-8 bytes.
-pub fn equal_bytes_ci(left: BitArray, right: BitArray) -> Bool {
+/// `left` and `right` have the same size.
+fn equal_bytes_ci(left: BitArray, right: BitArray) -> Bool {
   case left, right {
     <<x, left:bytes>>, <<y, right:bytes>> ->
       case lowercase_byte(x) == lowercase_byte(y) {
         True -> equal_bytes_ci(left, right)
         False -> False
       }
-    <<>>, <<>> -> True
-    _, _ -> False
+    _, _ -> True
   }
 }
 

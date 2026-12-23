@@ -33,17 +33,17 @@ pub fn has_header_breaking_bytes(value: String) -> Bool {
 /// character that is neither an `attr-char` nor `%` with two hex digits, or
 /// decodes to CR, LF or NUL.
 pub fn decode_extended_value(input: String) -> Result(String, Nil) {
-  let input = bit_array.from_string(input)
-  use #(charset, input) <- result.try(split_at_quote(input, input, 0))
-  use #(_language, input) <- result.try(split_at_quote(input, input, 0))
+  use #(charset, after_first) <- result.try(split_once(input, "'"))
+  use #(_language, encoded) <- result.try(split_once(after_first, "'"))
+  let input = bit_array.from_string(encoded)
   use bytes <- result.try(case bytes.is_long_on_javascript(input) {
     True -> percent_decode_blocks(input, [])
     False -> percent_decode(input, <<>>)
   })
   use decoded <- result.try(
     case
-      text.equal_bytes_ci(charset, <<"utf-8":utf8>>),
-      text.equal_bytes_ci(charset, <<"iso-8859-1":utf8>>)
+      text.equals_ci(charset, "utf-8"),
+      text.equals_ci(charset, "iso-8859-1")
     {
       True, _ -> bit_array.to_string(bytes)
       False, True -> Ok(latin1_to_utf8(bytes, ""))
@@ -57,19 +57,23 @@ pub fn decode_extended_value(input: String) -> Result(String, Nil) {
   }
 }
 
-/// The bytes before and after the first `'` of `start`. `remaining` is what
-/// follows its first `size` bytes, which hold none. On Erlang
-/// `string.split_once` does not find a quote that a combining mark joins.
-fn split_at_quote(
-  start: BitArray,
-  remaining: BitArray,
-  size: Int,
-) -> Result(#(BitArray, BitArray), Nil) {
-  case remaining {
-    <<"'":utf8, rest:bytes>> ->
-      Ok(#(bytes.slice_or_empty(start, 0, size), rest))
-    <<_, rest:bytes>> -> split_at_quote(start, rest, size + 1)
+fn split_once(
+  text: String,
+  separator: String,
+) -> Result(#(String, String), Nil) {
+  case split_bytes(text, separator) {
+    [before, after] -> Ok(#(before, after))
     _ -> Error(Nil)
+  }
+}
+
+/// The text before and after the first separator. On Erlang
+/// `string.split_once` does not find one that a combining mark joins.
+@external(erlang, "binary", "split")
+fn split_bytes(text: String, separator: String) -> List(String) {
+  case string.split_once(text, on: separator) {
+    Ok(#(before, after)) -> [before, after]
+    Error(Nil) -> [text]
   }
 }
 
