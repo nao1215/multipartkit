@@ -22,6 +22,10 @@
 
 `test/multipartkit/char_class_test.gleam` walks every ASCII code point through the RFC 5987 `attr-char` set (which characters a `filename*` value may hold), the RFC 7230 `quoted-pair` grammar, and the quoted `filename` that `new_file` writes, which round-trips every byte but CR, LF and NUL. `test/regression_rfc_conformance_test.gleam` holds the cases found by reading RFC 2046 §5.1 and RFC 7578 against the code.
 
+## Large input
+
+`test/multipartkit/large_input_test.gleam` gives the parsers a header name near the default limit, a body in 20,000 chunks, 50,000 parts and 20,000 parameters. On JavaScript a recursive call that is not a tail call overflows the stack on such input.
+
 ## Nightly runs
 
 `.github/workflows/nightly-property.yml` runs the whole suite ten times with `METAMON_RUNS_MULTIPLIER=10`, each pass with a new seed. A failure report prints its seed and the shrunk input, so the case can be replayed with `metamon.Config(..metamon.default_config(), seed: Some(seed))` and kept as a regression test.
