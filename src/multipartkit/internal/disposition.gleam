@@ -6,6 +6,7 @@ import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import multipartkit/internal/bytes
 import multipartkit/internal/text
 
 /// Internal: Build the `Content-Disposition` value for a form-data part.
@@ -114,9 +115,26 @@ fn is_attr_char(grapheme: String) -> Bool {
 }
 
 fn quote(value: String) -> String {
-  let escaped = escape_quoted(bit_array.from_string(value), <<>>)
+  let input = bit_array.from_string(value)
+  let escaped = case bytes.is_longer_than_block(input) {
+    True ->
+      bytes.escape_in_blocks(
+        input,
+        plain_size: plain_quoted_size,
+        escape: fn(block) { escape_quoted(block, <<>>) },
+      )
+    False -> escape_quoted(input, <<>>)
+  }
   // Only ASCII bytes were inserted, so the result is still UTF-8.
   "\"" <> result.unwrap(bit_array.to_string(escaped), "") <> "\""
+}
+
+fn plain_quoted_size(remaining: BitArray, size: Int) -> Int {
+  case remaining {
+    <<"\\":utf8, _:bytes>> | <<"\"":utf8, _:bytes>> -> size
+    <<_, rest:bytes>> -> plain_quoted_size(rest, size + 1)
+    _ -> size
+  }
 }
 
 fn escape_quoted(remaining: BitArray, acc: BitArray) -> BitArray {

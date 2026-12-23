@@ -128,10 +128,46 @@ pub fn push(pieces: List(BitArray), piece: BitArray) -> List(BitArray) {
   }
 }
 
-/// Internal: Join the pieces that `push` made.
+/// Internal: Join pieces that are in reverse order.
 pub fn join(pieces: List(BitArray)) -> BitArray {
   case pieces {
     [piece] -> piece
     _ -> bit_array.concat(list.reverse(pieces))
+  }
+}
+
+const block_size = 4096
+
+/// Internal: True when a loop should not escape `input` into one `BitArray`
+/// a byte at a time. On JavaScript each append copies the bytes before it,
+/// so a long input goes through `escape_in_blocks`.
+pub fn is_longer_than_block(input: BitArray) -> Bool {
+  bit_array.byte_size(input) > block_size
+}
+
+/// Internal: Escape a long input with `escape`, a block at a time.
+///
+/// `plain_size` gets the input and 0, and returns the number of bytes before
+/// the first one that `escape` changes. They are copied as a whole.
+pub fn escape_in_blocks(
+  input: BitArray,
+  plain_size plain_size: fn(BitArray, Int) -> Int,
+  escape escape: fn(BitArray) -> BitArray,
+) -> BitArray {
+  escape_blocks_loop(input, plain_size, escape, [])
+}
+
+fn escape_blocks_loop(
+  input: BitArray,
+  plain_size: fn(BitArray, Int) -> Int,
+  escape: fn(BitArray) -> BitArray,
+  pieces: List(BitArray),
+) -> BitArray {
+  let size = plain_size(input, 0)
+  let pieces = [slice_or_empty(input, 0, size), ..pieces]
+  case drop(input, size) {
+    <<block:bytes-size(block_size), rest:bytes>> ->
+      escape_blocks_loop(rest, plain_size, escape, [escape(block), ..pieces])
+    block -> join([escape(block), ..pieces])
   }
 }

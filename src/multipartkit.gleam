@@ -184,9 +184,30 @@ pub fn new_field(
 /// ```
 ///
 pub fn escape_name(name: String) -> String {
-  let escaped = escape_name_bytes(bit_array.from_string(name), <<>>)
+  let input = bit_array.from_string(name)
+  let escaped = case bytes.is_longer_than_block(input) {
+    True ->
+      bytes.escape_in_blocks(
+        input,
+        plain_size: plain_name_size,
+        escape: fn(block) { escape_name_bytes(block, <<>>) },
+      )
+    False -> escape_name_bytes(input, <<>>)
+  }
   // Only ASCII bytes replaced ASCII bytes, so the result is still UTF-8.
-  result.unwrap(bit_array.to_string(escaped), name)
+  case bit_array.to_string(escaped) {
+    Ok(escaped) -> escaped
+    Error(Nil) -> name
+  }
+}
+
+fn plain_name_size(remaining: BitArray, size: Int) -> Int {
+  case remaining {
+    <<"\"":utf8, _:bytes>> | <<"\r":utf8, _:bytes>> | <<"\n":utf8, _:bytes>> ->
+      size
+    <<_, rest:bytes>> -> plain_name_size(rest, size + 1)
+    _ -> size
+  }
 }
 
 // Works on bytes: CRLF is one grapheme on Erlang, so a grapheme-wise
@@ -257,7 +278,9 @@ fn new_form_data_part(
     }),
   )
   use <- bool.guard(
-    when: string.trim(name) == "",
+    // `string.trim` takes quadratic time on JavaScript when the name has a
+    // long run of spaces before its end.
+    when: string.trim_start(name) == "",
     return: Error(EmptyFieldName(name)),
   )
   let content_disposition = disposition.build_form_data_value(name, filename)

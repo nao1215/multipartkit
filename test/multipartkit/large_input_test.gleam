@@ -3,6 +3,7 @@
 //// there with a RangeError, and Erlang gives the same result either way.
 
 import gleam/bit_array
+import gleam/float
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -67,6 +68,65 @@ pub fn new_part_checks_a_long_header_name_to_the_end_test() {
   assert multipartkit.headers(part) == [#(name, "1")]
   assert multipartkit.new_part([#(name <> ":", "1")], <<>>)
     == Error(InvalidHeaderName(name <> ":"))
+}
+
+// Field and file names --------------------------------------------------------
+
+@external(erlang, "erlang", "monotonic_time")
+fn monotonic_time(_unit: Unit) -> Int {
+  float.round(uptime() *. 1000.0)
+}
+
+type Unit {
+  Millisecond
+}
+
+@external(javascript, "node:process", "uptime")
+fn uptime() -> Float {
+  0.0
+}
+
+/// Copying what was escaped so far at each character takes longer than this
+/// for the names below.
+fn assert_takes_less_than_five_seconds(run: fn() -> Nil) -> Nil {
+  let start = monotonic_time(Millisecond)
+  run()
+  assert monotonic_time(Millisecond) - start < 5000
+}
+
+pub fn escape_name_of_a_long_name_takes_linear_time_test() {
+  use <- assert_takes_less_than_five_seconds
+  let name = string.repeat("x", 300_000)
+  // Compared in a Bool, so a failure does not print the names.
+  assert { multipartkit.escape_name(name) == name }
+  let name = string.repeat("a\"b\r\n", 60_000)
+  let escaped = string.repeat("a%22b%0D%0A", 60_000)
+  assert { multipartkit.escape_name(name) == escaped }
+}
+
+pub fn new_field_with_a_long_name_takes_linear_time_test() {
+  use <- assert_takes_less_than_five_seconds
+  use name <- list.each([
+    string.repeat("x", 300_000),
+    string.repeat("a\\b\"", 75_000),
+    // `string.trim` reads the rest of the spaces at each space on JavaScript.
+    "a" <> string.repeat(" ", 300_000) <> "b",
+  ])
+  let assert Ok(field) = multipartkit.new_field(name:, value: "")
+  assert { multipartkit.name(field) == Some(name) }
+}
+
+pub fn new_file_with_a_long_filename_takes_linear_time_test() {
+  use <- assert_takes_less_than_five_seconds
+  let filename = string.repeat("a\\b\"", 75_000)
+  let assert Ok(file) =
+    multipartkit.new_file(
+      name: "f",
+      filename:,
+      content_type: "text/plain",
+      body: <<>>,
+    )
+  assert { multipartkit.filename(file) == Some(filename) }
 }
 
 // Chunks ----------------------------------------------------------------------
