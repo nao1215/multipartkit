@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-23
+
 ### Fixed
 
 - On JavaScript, `parse` and `stream.parse` threw a `RangeError` for a header name longer than about 9,000 bytes, which the default limits allow, and `new_part` did from about 7,800 bytes. They now read or reject the name as on Erlang.
