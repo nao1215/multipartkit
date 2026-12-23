@@ -20,11 +20,11 @@
 
 ## Boundary tables
 
-`test/multipartkit/char_class_test.gleam` walks every ASCII code point through the RFC 5987 `attr-char` set (which characters a `filename*` value may hold), the RFC 7230 `quoted-pair` grammar, and the quoted `filename` that `new_file` writes, which round-trips every byte but CR, LF and NUL. `test/regression_rfc_conformance_test.gleam` holds the cases found by reading RFC 2046 §5.1 and RFC 7578 against the code.
+`test/multipartkit/char_class_test.gleam` walks every ASCII code point through the RFC 5987 `attr-char` set (which characters a `filename*` value may hold), the hex digits after its `%`, the RFC 7230 `quoted-pair` grammar, and the quoted `filename` that `new_file` writes, which round-trips every byte but CR, LF and NUL. `test/regression_rfc_conformance_test.gleam` holds the cases found by reading RFC 2046 §5.1 and RFC 7578 against the code.
 
 ## Large input
 
-`test/multipartkit/large_input_test.gleam` gives the parsers a header name near the default limit, a body in 20,000 chunks, 50,000 parts and 20,000 parameters. On JavaScript a recursive call that is not a tail call overflows the stack on such input. It also gives `stream.parse` a preamble, headers, a body and padding in 100,000 to 400,000 chunks of one byte, and a parser that reads everything again at each chunk does not finish within the time limit of a test on Erlang.
+`test/multipartkit/large_input_test.gleam` gives the parsers a header name near the default limit, a body in 20,000 chunks, 50,000 parts and 20,000 parameters. On JavaScript a recursive call that is not a tail call overflows the stack on such input. It also gives `stream.parse` a preamble, headers, a body and padding in 100,000 to 400,000 chunks of one byte, and a parser that reads everything again at each chunk does not finish within the time limit of a test on Erlang. `escape_name`, `new_field` and `new_file` get names of 300,000 bytes and must finish within five seconds, which the test measures itself because JavaScript tests have no time limit.
 
 ## Nightly runs
 
@@ -38,21 +38,23 @@
 
 `gleam run -m metamon/mutation` changes one operator, `!` or boolean literal in a module under `src/` at a time and runs `gleam test --target erlang` on each change. `.github/workflows/mutation.yml` mutates the modules a pull request or push changes and fails on a survivor that `doc/mutation/baseline.json` does not list; the weekly run mutates every module. `just mutation` runs it locally and `just mutation-record` records a new baseline.
 
-The first run (2026-11-27) scored 84.2% (186 killed, 35 lived). Tests were then added for the first and last lead byte of each UTF-8 range and the lowest and highest continuation byte in a header line that is not UTF-8, every ASCII character in a header name and in an unquoted parameter value, a non-ASCII character in `filename*`, a dash-boundary inside a body line, the carry that `stream.encode` keeps between body chunks, and the header and part limits at exactly the limit for unfinished input and in `stream.parse`, and the score rose to 93.2% (206 killed, 15 lived). On 2026-12-23 the code behind 12 of the 15 survivors was removed: bounds checks that slicing already makes, and the offset after the closing delimiter, which neither parser read. That code scored 98.2% (162 killed, 3 lived). The baseline is one full local run after the stream parser was changed to read each chunk once, on 2026-12-24, and it scored 98.4% (188 killed, 3 lived). The 3 survivors left are in `check_line_starts` and its helper `last_newline`, and give the same result:
+The first run (2026-11-27) scored 84.2% (186 killed, 35 lived). Tests were then added for the first and last lead byte of each UTF-8 range and the lowest and highest continuation byte in a header line that is not UTF-8, every ASCII character in a header name and in an unquoted parameter value, a non-ASCII character in `filename*`, a dash-boundary inside a body line, the carry that `stream.encode` keeps between body chunks, and the header and part limits at exactly the limit for unfinished input and in `stream.parse`, and the score rose to 93.2% (206 killed, 15 lived). On 2026-12-23 the code behind 12 of the 15 survivors was removed: bounds checks that slicing already makes, and the offset after the closing delimiter, which neither parser read. That code scored 98.2% (162 killed, 3 lived). After the stream parser was changed to read each chunk once, it scored 98.4% (188 killed, 3 lived). The baseline is one full local run after long names were escaped in blocks, on 2026-12-24, and it scored 98.0% (197 killed, 4 lived). Three of the survivors are in `check_line_starts` and its helper `last_newline`, and give the same result:
 
 - Starting the newline search one byte past the end.
 - Checking a last line as long as the boundary. It equals the boundary and was rejected already, or it is no prefix of it.
 - Searching below the lowest offset, where a line is longer than the boundary.
 
+The fourth escapes a name of exactly 4096 bytes in blocks. It is one block, so the result is the same.
+
 <!-- mutation:start -->
 | Module | Killed | Lived | Timed out | Score |
 |---|---:|---:|---:|---:|
-| `multipartkit` | 25 | 0 | 0 | 100.0% |
-| `multipartkit/internal/bytes` | 10 | 0 | 0 | 100.0% |
-| `multipartkit/internal/disposition` | 18 | 0 | 0 | 100.0% |
+| `multipartkit` | 30 | 0 | 0 | 100.0% |
+| `multipartkit/internal/bytes` | 10 | 1 | 0 | 90.9% |
+| `multipartkit/internal/disposition` | 20 | 0 | 0 | 100.0% |
 | `multipartkit/internal/headers` | 37 | 0 | 0 | 100.0% |
 | `multipartkit/internal/scan` | 28 | 3 | 0 | 90.3% |
-| `multipartkit/internal/text` | 42 | 0 | 0 | 100.0% |
+| `multipartkit/internal/text` | 44 | 0 | 0 | 100.0% |
 | `multipartkit/stream` | 28 | 0 | 0 | 100.0% |
-| all | 188 | 3 | 0 | 98.4% |
+| all | 197 | 4 | 0 | 98.0% |
 <!-- mutation:end -->
