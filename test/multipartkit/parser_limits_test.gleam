@@ -149,3 +149,44 @@ pub fn zero_limit_rejects_any_part_test() {
   multipartkit.parse(body, content_type, limits)
   |> should.equal(Error(multipartkit.TooManyParts(0)))
 }
+
+fn stream_items(
+  chunks: List(BitArray),
+  limits: multipartkit.Limits,
+) -> List(Result(BitArray, multipartkit.MultipartError)) {
+  let assert Ok(items) = stream.parse(yielder.from_list(chunks), ct, limits)
+  yielder.to_list(items)
+  |> list.map(result.try(_, fn(part) { stream.drain_body(stream.body(part)) }))
+}
+
+pub fn parts_at_limit_succeed_and_one_more_fails_test() {
+  let body = <<"--B\r\n\r\na\r\n--B\r\n\r\nb\r\n--B--":utf8>>
+  let limits = fn(max_parts) {
+    multipartkit.Limits(..multipartkit.default_limits, max_parts:)
+  }
+  let assert Ok(parts) = multipartkit.parse(body, ct, limits(2))
+  assert list.map(parts, multipartkit.body) == [<<"a":utf8>>, <<"b":utf8>>]
+  assert multipartkit.parse(body, ct, limits(1)) == Error(TooManyParts(1))
+
+  assert stream_items([body], limits(2)) == [Ok(<<"a":utf8>>), Ok(<<"b":utf8>>)]
+  assert stream_items([body], limits(1))
+    == [Ok(<<"a":utf8>>), Error(TooManyParts(1))]
+}
+
+pub fn stream_reads_a_later_chunk_up_to_the_body_limit_test() {
+  // The bad header ends before the limit and the second chunk after it, so
+  // the header is the first problem.
+  let limits =
+    multipartkit.Limits(..multipartkit.default_limits, max_body_bytes: 14)
+  assert stream_items(
+      [<<"--B\r\n":utf8>>, <<"bad\r\n\r\nmore than the limit":utf8>>],
+      limits,
+    )
+    == [Error(multipartkit.InvalidHeader("bad"))]
+  // Here the bad header ends after the limit, so it is not read.
+  assert stream_items(
+      [<<"--B\r\n":utf8>>, <<"a: b\r\nbad\r\n\r\nmore than the limit":utf8>>],
+      limits,
+    )
+    == [Error(BodyTooLarge(14))]
+}
