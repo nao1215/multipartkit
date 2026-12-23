@@ -61,7 +61,8 @@ fn is_token_byte(byte: Int) -> Bool {
   }
 }
 
-fn is_alnum(byte: Int) -> Bool {
+/// Internal: Whether `byte` is an ASCII letter or digit.
+pub fn is_alnum(byte: Int) -> Bool {
   { byte >= 0x61 && byte <= 0x7A }
   || { byte >= 0x41 && byte <= 0x5A }
   || { byte >= 0x30 && byte <= 0x39 }
@@ -173,7 +174,8 @@ pub fn equals_ci(left: String, right: String) -> Bool {
   || equal_bytes_ci(bit_array.from_string(left), bit_array.from_string(right))
 }
 
-fn equal_bytes_ci(left: BitArray, right: BitArray) -> Bool {
+/// Internal: `equals_ci` for UTF-8 bytes.
+pub fn equal_bytes_ci(left: BitArray, right: BitArray) -> Bool {
   case left, right {
     <<x, left:bytes>>, <<y, right:bytes>> ->
       case lowercase_byte(x) == lowercase_byte(y) {

@@ -181,3 +181,21 @@ pub fn quoted_pair_of_a_line_break_is_invalid_test() {
   assert multipartkit.parse_content_disposition(value)
     == Error(InvalidQuotedPair(value))
 }
+
+pub fn quote_with_a_combining_mark_separates_in_an_extended_value_test() {
+  use #(value, expected) <- list.each([
+    #("UTF-8'\u{301}'a", Some("a")),
+    #("UTF-8'en\u{301}'a", Some("a")),
+    #("UTF-8'en'\u{301}a", None),
+    #("UTF-8'en'\u{301}x'a", None),
+    // `bit_array.to_string` drops U+FEFF at the start on JavaScript.
+    #("UTF-8''\u{FEFF}a", None),
+    #("UTF-8'en", None),
+    #("UTF-8", None),
+  ])
+  let assert Ok(parsed) =
+    multipartkit.parse_content_disposition(
+      "form-data; filename*=\"" <> value <> "\"",
+    )
+  assert parsed.filename == expected
+}

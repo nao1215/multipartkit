@@ -1,8 +1,6 @@
 //// Internal: building and decoding `Content-Disposition` parameter values.
 
 import gleam/bit_array
-import gleam/bool
-import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -35,18 +33,40 @@ pub fn has_header_breaking_bytes(value: String) -> Bool {
 /// character that is neither an `attr-char` nor `%` with two hex digits, or
 /// decodes to CR, LF or NUL.
 pub fn decode_extended_value(input: String) -> Result(String, Nil) {
-  use #(charset, after_first) <- result.try(string.split_once(input, on: "'"))
-  use #(_language, encoded) <- result.try(string.split_once(after_first, "'"))
-  use bytes <- result.try(percent_decode(string.to_graphemes(encoded), <<>>))
-  use decoded <- result.try(case text.ascii_lowercase(charset) {
-    "utf-8" -> bit_array.to_string(bytes)
-    "iso-8859-1" -> Ok(latin1_to_utf8(bytes, ""))
-    _ -> Error(Nil)
-  })
+  let input = bit_array.from_string(input)
+  use #(charset, input) <- result.try(split_at_quote(input, input, 0))
+  use #(_language, input) <- result.try(split_at_quote(input, input, 0))
+  use bytes <- result.try(percent_decode(input, <<>>))
+  use decoded <- result.try(
+    case
+      text.equal_bytes_ci(charset, <<"utf-8":utf8>>),
+      text.equal_bytes_ci(charset, <<"iso-8859-1":utf8>>)
+    {
+      True, _ -> bit_array.to_string(bytes)
+      False, True -> Ok(latin1_to_utf8(bytes, ""))
+      False, False -> Error(Nil)
+    },
+  )
   // The quoted form cannot carry these bytes either (#50).
   case has_header_breaking_bytes(decoded) {
     True -> Error(Nil)
     False -> Ok(decoded)
+  }
+}
+
+/// The bytes before and after the first `'` of `start`. `remaining` is what
+/// follows its first `size` bytes, which hold none. On Erlang
+/// `string.split_once` does not find a quote that a combining mark joins.
+fn split_at_quote(
+  start: BitArray,
+  remaining: BitArray,
+  size: Int,
+) -> Result(#(BitArray, BitArray), Nil) {
+  case remaining {
+    <<"'":utf8, rest:bytes>> ->
+      Ok(#(bytes.slice_or_empty(start, 0, size), rest))
+    <<_, rest:bytes>> -> split_at_quote(start, rest, size + 1)
+    _ -> Error(Nil)
   }
 }
 
@@ -65,52 +85,40 @@ fn code_point_to_string(byte: Int) -> String {
   }
 }
 
-fn percent_decode(
-  remaining: List(String),
-  acc: BitArray,
-) -> Result(BitArray, Nil) {
+fn percent_decode(remaining: BitArray, acc: BitArray) -> Result(BitArray, Nil) {
   case remaining {
-    [] -> Ok(acc)
     // A plain `case`, so the recursion is a tail call on JavaScript too.
-    ["%", high, low, ..rest] ->
-      case hex_pair(high, low) {
-        Ok(byte) -> percent_decode(rest, <<acc:bits, byte>>)
-        Error(Nil) -> Error(Nil)
+    <<"%":utf8, high, low, rest:bytes>> ->
+      case hex_digit(high), hex_digit(low) {
+        Ok(high), Ok(low) ->
+          percent_decode(rest, <<acc:bits, { high * 16 + low }>>)
+        _, _ -> Error(Nil)
       }
-    ["%", ..] -> Error(Nil)
-    [other, ..rest] ->
-      case is_attr_char(other) {
-        True -> percent_decode(rest, <<acc:bits, other:utf8>>)
+    <<byte, rest:bytes>> ->
+      case is_attr_char(byte) {
+        True -> percent_decode(rest, <<acc:bits, byte>>)
         False -> Error(Nil)
       }
+    _ -> Ok(acc)
   }
 }
 
-fn hex_pair(high: String, low: String) -> Result(Int, Nil) {
-  use high <- result.try(hex_digit(high))
-  use low <- result.try(hex_digit(low))
-  Ok(high * 16 + low)
-}
-
-fn hex_digit(grapheme: String) -> Result(Int, Nil) {
-  // `int.base_parse` also accepts a sign, so check the character first.
-  use <- bool.guard(
-    when: !string.contains("0123456789abcdefABCDEF", grapheme),
-    return: Error(Nil),
-  )
-  int.base_parse(grapheme, 16)
+fn hex_digit(byte: Int) -> Result(Int, Nil) {
+  case byte {
+    _ if byte >= 0x30 && byte <= 0x39 -> Ok(byte - 0x30)
+    _ if byte >= 0x41 && byte <= 0x46 -> Ok(byte - 0x37)
+    _ if byte >= 0x61 && byte <= 0x66 -> Ok(byte - 0x57)
+    _ -> Error(Nil)
+  }
 }
 
 /// RFC 5987 §3.2.1 attr-char: ALPHA / DIGIT / "!" / "#" / "$" / "&" / "+" /
 /// "-" / "." / "^" / "_" / "`" / "|" / "~".
-fn is_attr_char(grapheme: String) -> Bool {
-  case bit_array.from_string(grapheme) {
-    <<b>> ->
-      { b >= 0x41 && b <= 0x5A }
-      || { b >= 0x61 && b <= 0x7A }
-      || { b >= 0x30 && b <= 0x39 }
-      || string.contains("!#$&+-.^_`|~", grapheme)
-    _ -> False
+fn is_attr_char(byte: Int) -> Bool {
+  case byte {
+    0x21 | 0x23 | 0x24 | 0x26 | 0x2B | 0x2D | 0x2E -> True
+    0x5E | 0x5F | 0x60 | 0x7C | 0x7E -> True
+    _ -> text.is_alnum(byte)
   }
 }
 
