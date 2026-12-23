@@ -185,7 +185,7 @@ pub fn escape_name_percent_encodes_quote_cr_and_lf_test() {
 }
 
 pub fn escaping_keeps_every_character_of_a_long_name_test() {
-  // Long names are escaped 4096 bytes at a time, and a character of two to four
+  // On JavaScript names of more than 256 bytes are escaped 64 bytes at a time, and a character of two to four
   // bytes may start in one block and end in the next.
   use #(character, escaped) <- list.each([
     #("x", "x"),
@@ -196,8 +196,23 @@ pub fn escaping_keeps_every_character_of_a_long_name_test() {
     #("😀", "😀"),
     #("a\"\u{301}", "a%22\u{301}"),
   ])
-  use size <- list.each([1, 4091, 4092, 4093, 4094, 4095, 4096, 4097, 8191])
-  // The first quote is where the blocks start.
+  use size <- list.each([
+    1,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    122,
+    123,
+    124,
+    125,
+    126,
+    127,
+  ])
   let text = string.repeat("x", size)
   let name = "ab\"" <> text <> character <> "c\"d"
   assert multipartkit.escape_name(name) == "ab%22" <> text <> escaped <> "c%22d"

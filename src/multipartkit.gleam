@@ -185,28 +185,14 @@ pub fn new_field(
 ///
 pub fn escape_name(name: String) -> String {
   let input = bit_array.from_string(name)
-  let escaped = case bytes.is_longer_than_block(input) {
-    True ->
-      bytes.escape_in_blocks(
-        input,
-        plain_size: plain_name_size,
-        escape: fn(block) { escape_name_bytes(block, <<>>) },
-      )
+  let escaped = case bytes.is_long_on_javascript(input) {
+    True -> bytes.escape_in_blocks(input, escape_name_bytes(_, <<>>))
     False -> escape_name_bytes(input, <<>>)
   }
   // Only ASCII bytes replaced ASCII bytes, so the result is still UTF-8.
   case bit_array.to_string(escaped) {
     Ok(escaped) -> escaped
     Error(Nil) -> name
-  }
-}
-
-fn plain_name_size(remaining: BitArray, size: Int) -> Int {
-  case remaining {
-    <<"\"":utf8, _:bytes>> | <<"\r":utf8, _:bytes>> | <<"\n":utf8, _:bytes>> ->
-      size
-    <<_, rest:bytes>> -> plain_name_size(rest, size + 1)
-    _ -> size
   }
 }
 

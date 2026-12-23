@@ -124,25 +124,12 @@ fn is_attr_char(byte: Int) -> Bool {
 
 fn quote(value: String) -> String {
   let input = bit_array.from_string(value)
-  let escaped = case bytes.is_longer_than_block(input) {
-    True ->
-      bytes.escape_in_blocks(
-        input,
-        plain_size: plain_quoted_size,
-        escape: fn(block) { escape_quoted(block, <<>>) },
-      )
+  let escaped = case bytes.is_long_on_javascript(input) {
+    True -> bytes.escape_in_blocks(input, escape_quoted(_, <<>>))
     False -> escape_quoted(input, <<>>)
   }
   // Only ASCII bytes were inserted, so the result is still UTF-8.
   "\"" <> result.unwrap(bit_array.to_string(escaped), "") <> "\""
-}
-
-fn plain_quoted_size(remaining: BitArray, size: Int) -> Int {
-  case remaining {
-    <<"\\":utf8, _:bytes>> | <<"\"":utf8, _:bytes>> -> size
-    <<_, rest:bytes>> -> plain_quoted_size(rest, size + 1)
-    _ -> size
-  }
 }
 
 fn escape_quoted(remaining: BitArray, acc: BitArray) -> BitArray {

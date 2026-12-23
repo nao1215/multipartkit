@@ -136,38 +136,34 @@ pub fn join(pieces: List(BitArray)) -> BitArray {
   }
 }
 
-const block_size = 4096
-
-/// Internal: True when a loop should not escape `input` into one `BitArray`
-/// a byte at a time. On JavaScript each append copies the bytes before it,
-/// so a long input goes through `escape_in_blocks`.
-pub fn is_longer_than_block(input: BitArray) -> Bool {
-  bit_array.byte_size(input) > block_size
+/// Internal: True on JavaScript for an input of more than 256 bytes. A loop
+/// that appends to a `BitArray` a byte at a time takes quadratic time there,
+/// because each append copies the bytes before it.
+///
+/// On Erlang this is always `False`, which `is_atom` gives for every
+/// `BitArray` at no cost.
+@external(erlang, "erlang", "is_atom")
+pub fn is_long_on_javascript(input: BitArray) -> Bool {
+  bit_array.byte_size(input) > 256
 }
 
-/// Internal: Escape a long input with `escape`, a block at a time.
-///
-/// `plain_size` gets the input and 0, and returns the number of bytes before
-/// the first one that `escape` changes. They are copied as a whole.
+/// Internal: Run `escape` on 64 bytes of `input` after another and join the
+/// results.
 pub fn escape_in_blocks(
   input: BitArray,
-  plain_size plain_size: fn(BitArray, Int) -> Int,
-  escape escape: fn(BitArray) -> BitArray,
+  escape: fn(BitArray) -> BitArray,
 ) -> BitArray {
-  escape_blocks_loop(input, plain_size, escape, [])
+  escape_blocks_loop(input, escape, [])
 }
 
 fn escape_blocks_loop(
   input: BitArray,
-  plain_size: fn(BitArray, Int) -> Int,
   escape: fn(BitArray) -> BitArray,
   pieces: List(BitArray),
 ) -> BitArray {
-  let size = plain_size(input, 0)
-  let pieces = [slice_or_empty(input, 0, size), ..pieces]
-  case drop(input, size) {
-    <<block:bytes-size(block_size), rest:bytes>> ->
-      escape_blocks_loop(rest, plain_size, escape, [escape(block), ..pieces])
-    block -> join([escape(block), ..pieces])
+  case input {
+    <<block:bytes-size(64), rest:bytes>> ->
+      escape_blocks_loop(rest, escape, [escape(block), ..pieces])
+    _ -> join([escape(input), ..pieces])
   }
 }

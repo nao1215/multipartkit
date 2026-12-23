@@ -118,7 +118,7 @@ pub fn new_field_with_a_long_name_takes_linear_time_test() {
 
 pub fn new_file_with_a_long_filename_takes_linear_time_test() {
   use <- assert_takes_less_than_five_seconds
-  let filename = string.repeat("a\\b\"", 75_000)
+  let filename = string.repeat("a\\b\"", 100_000)
   let assert Ok(file) =
     multipartkit.new_file(
       name: "f",
