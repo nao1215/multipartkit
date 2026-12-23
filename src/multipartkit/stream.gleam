@@ -100,7 +100,13 @@ pub fn parse(
   content_type: String,
   limits: Limits,
 ) -> Result(Yielder(Result(StreamPart, MultipartError)), MultipartError) {
-  use boundary <- result.map(read_boundary(content_type))
+  use boundary <- result.map(text.boundary(
+    content_type,
+    malformed: InvalidContentType,
+    not_multipart: UnsupportedMediaType,
+    missing: MissingBoundary,
+    invalid: InvalidBoundary,
+  ))
   let initial =
     State(
       buffer: <<>>,
@@ -114,19 +120,6 @@ pub fn parse(
       done: False,
     )
   yielder.unfold(initial, step)
-}
-
-// The same errors as `multipartkit.parse`.
-fn read_boundary(content_type: String) -> Result(String, MultipartError) {
-  text.boundary(content_type)
-  |> result.map_error(fn(fault) {
-    case fault {
-      text.MalformedContentType -> InvalidContentType(content_type)
-      text.NotMultipart(media_type) -> UnsupportedMediaType(media_type)
-      text.NoBoundary -> MissingBoundary
-      text.BadBoundary(boundary) -> InvalidBoundary(boundary)
-    }
-  })
 }
 
 /// Encodes parts with the given boundary as a yielder of byte chunks.

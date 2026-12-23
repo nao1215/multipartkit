@@ -302,50 +302,50 @@ fn parse_parameter(
   }
 }
 
-/// Internal: Why `boundary` could not read a boundary.
-pub type BoundaryFault {
-  /// The value is not a media type with parameters.
-  MalformedContentType
-  /// The media type is not `multipart/*`.
-  NotMultipart(media_type: String)
-  /// There is no `boundary` parameter.
-  NoBoundary
-  /// The `boundary` parameter is not a valid boundary.
-  BadBoundary(boundary: String)
-}
-
 /// Internal: Read the boundary from a `multipart/*` Content-Type value.
-pub fn boundary(content_type: String) -> Result(String, BoundaryFault) {
-  use #(media_type, parameters) <- result.try(
-    parse_media_type(skip_ows(content_type)),
+///
+/// The caller passes its own error constructors: `malformed` gets a value
+/// that is not a media type with parameters, `not_multipart` the media type,
+/// and `invalid` a boundary that `is_valid_boundary` rejects. `missing` is the
+/// error for no `boundary` parameter.
+pub fn boundary(
+  content_type: String,
+  malformed malformed: fn(String) -> error,
+  not_multipart not_multipart: fn(String) -> error,
+  missing missing: error,
+  invalid invalid: fn(String) -> error,
+) -> Result(String, error) {
+  use #(media_type, rest) <- result.try(
+    parse_media_type(skip_ows(content_type))
+    |> result.replace_error(malformed(content_type)),
   )
   use <- bool.guard(
     when: !is_multipart(media_type),
-    return: Error(NotMultipart(media_type)),
+    return: Error(not_multipart(media_type)),
   )
-  use found <- result.try(
-    parse_parameters(parameters, spaced_equals: False)
-    |> result.replace_error(MalformedContentType),
+  use parameters <- result.try(
+    parse_parameters(rest, spaced_equals: False)
+    |> result.replace_error(malformed(content_type)),
   )
-  case find_ci(found, "boundary") {
-    Error(Nil) -> Error(NoBoundary)
+  case find_ci(parameters, "boundary") {
+    Error(Nil) -> Error(missing)
     Ok(value) ->
       case is_valid_boundary(value) {
         True -> Ok(value)
-        False -> Error(BadBoundary(value))
+        False -> Error(invalid(value))
       }
   }
 }
 
-fn parse_media_type(input: String) -> Result(#(String, String), BoundaryFault) {
+fn parse_media_type(input: String) -> Result(#(String, String), Nil) {
   case read_token(input) {
-    #("", _) -> Error(MalformedContentType)
+    #("", _) -> Error(Nil)
     #(type_, "/" <> rest) ->
       case read_token(rest) {
-        #("", _) -> Error(MalformedContentType)
+        #("", _) -> Error(Nil)
         #(subtype, tail) -> Ok(#(type_ <> "/" <> subtype, tail))
       }
-    _ -> Error(MalformedContentType)
+    _ -> Error(Nil)
   }
 }
 

@@ -413,9 +413,9 @@ pub fn stream_result_does_not_depend_on_the_split_test() -> Nil {
 
 // ---------- Content-Type ----------
 
-// `multipartkit` and `multipartkit/stream` each turn the internal boundary
-// fault into a `MultipartError`. Random Content-Type values reach every
-// fault, so the two must give the same error.
+// `multipartkit` and `multipartkit/stream` each pass their own errors to the
+// internal boundary reader. Random Content-Type values reach every error, so
+// the two must give the same one.
 
 fn content_type_gen() -> Generator(String) {
   generator.tuple3(

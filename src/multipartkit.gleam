@@ -475,7 +475,13 @@ pub fn parse(
   content_type: String,
   limits: Limits,
 ) -> Result(List(Part), MultipartError) {
-  use boundary <- result.try(read_boundary(content_type))
+  use boundary <- result.try(text.boundary(
+    content_type,
+    malformed: InvalidContentType,
+    not_multipart: UnsupportedMediaType,
+    missing: MissingBoundary,
+    invalid: InvalidBoundary,
+  ))
   // Read no more than max_body_bytes, as stream.parse does, and report the
   // first problem in the order the bytes come. Then the result does not
   // depend on whether the body arrives whole or in chunks.
@@ -571,18 +577,6 @@ fn finish(
     BodyTooLarge(_) as error -> Error(error)
     _ -> Ok(parts)
   }
-}
-
-fn read_boundary(content_type: String) -> Result(String, MultipartError) {
-  text.boundary(content_type)
-  |> result.map_error(fn(fault) {
-    case fault {
-      text.MalformedContentType -> InvalidContentType(content_type)
-      text.NotMultipart(media_type) -> UnsupportedMediaType(media_type)
-      text.NoBoundary -> MissingBoundary
-      text.BadBoundary(boundary) -> InvalidBoundary(boundary)
-    }
-  })
 }
 
 /// Parses one part's header block into a part with an empty body.
