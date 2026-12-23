@@ -9,25 +9,22 @@ import gleam/result
 import multipartkit/internal/bytes
 
 /// Internal: kind of delimiter line that was matched.
-pub type DelimKind {
-  /// `--boundary` followed by CRLF or LF.
-  Delimiter
-  /// `--boundary--` (closing delimiter).
+pub type DelimiterKind {
+  /// `--boundary` followed by CRLF or LF. `after` is the offset just past
+  /// that line ending.
+  Delimiter(after: Int)
+  /// `--boundary--`. What follows it is the epilogue, which is ignored.
   Closing
 }
 
 /// Internal: result of scanning for the next boundary delimiter starting at
 /// byte offset `from`.
 pub type ScanOutcome {
-  /// `body_end_excl` is the offset of the first byte of the line-ending that
+  /// `body_end` is the offset of the first byte of the line-ending that
   /// precedes the delimiter, and never less than `from`. The line-ending
   /// belongs to the delimiter (RFC 2046 §5.1.1), so when it is the blank
   /// line that ended the headers, the body is empty.
-  ///
-  /// `after_delim_offset` is the offset just past the delimiter line —
-  /// either past the trailing CRLF/LF for `Delimiter`, or past the closing
-  /// `--` (and optional trailing CRLF/LF) for `Closing`.
-  Found(body_end_excl: Int, kind: DelimKind, after_delim_offset: Int)
+  Found(body_end: Int, kind: DelimiterKind)
   /// The buffer does not yet contain a complete delimiter; more input is
   /// needed (streaming case) or the input ended unexpectedly (full-body case).
   ///
@@ -48,8 +45,7 @@ pub fn find_delimiter(
   pattern: BitArray,
   from: Int,
 ) -> ScanOutcome {
-  let total = bit_array.byte_size(buf)
-  scan_loop(buf, pattern, from, from, total)
+  scan_loop(buf, pattern, from, from)
 }
 
 fn scan_loop(
@@ -57,113 +53,68 @@ fn scan_loop(
   pattern: BitArray,
   start: Int,
   from: Int,
-  total: Int,
 ) -> ScanOutcome {
+  let pattern_size = bit_array.byte_size(pattern)
   case bytes.find_index(buf, pattern, from) {
     // A delimiter that is still to come starts at least `pattern - 1` bytes
     // before the end, after a line ending of up to 2 bytes.
     Error(Nil) ->
-      Incomplete(int.max(start, total - bit_array.byte_size(pattern) - 1))
-    Ok(p) ->
-      case is_at_line_start(buf, p) {
-        False -> scan_loop(buf, pattern, start, p + 1, total)
-        True -> {
-          let body_end_excl = int.max(body_end_for(buf, p), start)
-          let after_pattern = p + bit_array.byte_size(pattern)
-          case classify_after(buf, after_pattern, total) {
-            ClassDelimiter(after) -> Found(body_end_excl, Delimiter, after)
-            ClassClosing(after) -> Found(body_end_excl, Closing, after)
-            ClassInvalid -> scan_loop(buf, pattern, start, p + 1, total)
-            ClassIncomplete -> Incomplete(body_end_excl)
-          }
-        }
-      }
-  }
-}
-
-fn is_at_line_start(buf: BitArray, p: Int) -> Bool {
-  case p {
-    0 -> True
-    _ ->
-      case bit_array.slice(buf, p - 1, 1) {
-        Ok(<<10>>) -> True
-        _ -> False
-      }
-  }
-}
-
-fn body_end_for(buf: BitArray, p: Int) -> Int {
-  case p {
-    0 -> 0
-    _ -> {
-      case p >= 2 && bit_array.slice(buf, p - 2, 2) == Ok(<<"\r\n":utf8>>) {
-        True -> p - 2
-        False ->
-          case bit_array.slice(buf, p - 1, 1) {
-            Ok(<<10>>) -> p - 1
-            _ -> p
+      Incomplete(int.max(start, bit_array.byte_size(buf) - pattern_size - 1))
+    Ok(at) ->
+      case previous_line_end(buf, at) {
+        Error(Nil) -> scan_loop(buf, pattern, start, at + 1)
+        Ok(line_end) ->
+          case read_line_rest(buf, at + pattern_size) {
+            Complete(kind) -> Found(int.max(line_end, start), kind)
+            Unfinished -> Incomplete(int.max(line_end, start))
+            NotDelimiter -> scan_loop(buf, pattern, start, at + 1)
           }
       }
-    }
   }
 }
 
-type AfterClass {
-  ClassDelimiter(after: Int)
-  ClassClosing(after: Int)
-  ClassInvalid
-  ClassIncomplete
-}
-
-fn classify_after(buf: BitArray, at: Int, total: Int) -> AfterClass {
-  // RFC 2046 §5.1.1: close-delimiter := delimiter "--", then
-  // transport-padding := *LWSP-char before the line ending. The `--` comes
-  // right after the boundary, and padding only after that.
-  case bit_array.slice(buf, at, 2), bit_array.slice(buf, at, 1) {
-    _, Error(Nil) -> ClassIncomplete
-    Ok(<<"--":utf8>>), _ ->
-      ClassClosing(consume_closing_tail(buf, at + 2, total))
-    Error(Nil), Ok(<<"-":utf8>>) -> ClassIncomplete
-    _, _ -> classify_padded(buf, skip_lwsp(buf, at, total))
+/// The offset of the line ending just before `at`, or `Error(Nil)` when `at`
+/// does not start a line.
+fn previous_line_end(buf: BitArray, at: Int) -> Result(Int, Nil) {
+  case at, bit_array.slice(buf, at - 2, 2), bit_array.slice(buf, at - 1, 1) {
+    0, _, _ -> Ok(0)
+    _, Ok(<<"\r\n":utf8>>), _ -> Ok(at - 2)
+    _, _, Ok(<<"\n":utf8>>) -> Ok(at - 1)
+    _, _, _ -> Error(Nil)
   }
 }
 
-fn classify_padded(buf: BitArray, at: Int) -> AfterClass {
-  case bit_array.slice(buf, at, 2), bit_array.slice(buf, at, 1) {
-    Ok(<<"\r\n":utf8>>), _ -> ClassDelimiter(at + 2)
-    _, Ok(<<10>>) -> ClassDelimiter(at + 1)
+/// What the bytes after a dash-boundary make of its line.
+type LineRest {
+  Complete(kind: DelimiterKind)
+  NotDelimiter
+  Unfinished
+}
+
+fn read_line_rest(buf: BitArray, at: Int) -> LineRest {
+  // RFC 2046 §5.1.1: close-delimiter := delimiter "--". The `--` comes right
+  // after the boundary, and transport-padding := *LWSP-char only after that.
+  case bytes.drop(buf, at) {
+    <<"--":utf8, _:bytes>> -> Complete(Closing)
+    <<"-":utf8>> -> Unfinished
+    _ -> read_line_ending(buf, skip_lwsp(buf, at))
+  }
+}
+
+fn read_line_ending(buf: BitArray, at: Int) -> LineRest {
+  case bytes.drop(buf, at) {
+    <<"\r\n":utf8, _:bytes>> -> Complete(Delimiter(at + 2))
+    <<"\n":utf8, _:bytes>> -> Complete(Delimiter(at + 1))
     // A CR at the end may still be followed by LF.
-    Error(Nil), Ok(<<13>>) -> ClassIncomplete
-    _, Error(Nil) -> ClassIncomplete
-    _, _ -> ClassInvalid
+    <<>> | <<"\r":utf8>> -> Unfinished
+    _ -> NotDelimiter
   }
 }
 
-fn consume_closing_tail(buf: BitArray, at: Int, total: Int) -> Int {
-  let after_padding = skip_lwsp(buf, at, total)
-  case after_padding >= total {
-    True -> after_padding
-    False ->
-      case bit_array.slice(buf, after_padding, 2) {
-        Ok(<<"\r\n":utf8>>) -> after_padding + 2
-        _ ->
-          case bit_array.slice(buf, after_padding, 1) {
-            Ok(<<10>>) -> after_padding + 1
-            _ -> after_padding
-          }
-      }
-  }
-}
-
-fn skip_lwsp(buf: BitArray, at: Int, total: Int) -> Int {
-  case at >= total {
-    True -> at
-    False ->
-      case bit_array.slice(buf, at, 1) {
-        Ok(<<32>>) -> skip_lwsp(buf, at + 1, total)
-        Ok(<<9>>) -> skip_lwsp(buf, at + 1, total)
-        _ -> at
-      }
+fn skip_lwsp(buf: BitArray, at: Int) -> Int {
+  case bit_array.slice(buf, at, 1) {
+    Ok(<<" ":utf8>>) | Ok(<<"\t":utf8>>) -> skip_lwsp(buf, at + 1)
+    _ -> at
   }
 }
 

@@ -493,8 +493,8 @@ pub fn parse(
   case scan.find_delimiter(body, input.pattern, 0) {
     scan.Incomplete(_) -> Error(out_of_bytes)
     // The first delimiter is the closing one: a body with no parts.
-    scan.Found(_, scan.Closing, _) -> finish(input, [])
-    scan.Found(_, scan.Delimiter, after) -> parse_loop(input, after, [], 0)
+    scan.Found(_, scan.Closing) -> finish(input, [])
+    scan.Found(_, scan.Delimiter(after)) -> parse_loop(input, after, [], 0)
   }
 }
 
@@ -539,7 +539,7 @@ fn parse_loop(
         True -> Error(PartTooLarge(limits.max_part_bytes))
         False -> Error(input.out_of_bytes)
       }
-    scan.Found(body_end, kind, after) -> {
+    scan.Found(body_end, kind) -> {
       let size = body_end - body_start
       use <- bool.guard(
         when: size > limits.max_part_bytes,
@@ -555,7 +555,7 @@ fn parse_loop(
       ]
       case kind {
         scan.Closing -> finish(input, list.reverse(parts))
-        scan.Delimiter -> parse_loop(input, after, parts, count + 1)
+        scan.Delimiter(after) -> parse_loop(input, after, parts, count + 1)
       }
     }
   }

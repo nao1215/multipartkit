@@ -18,39 +18,19 @@ pub fn find_index(
   needle: BitArray,
   from: Int,
 ) -> Result(Int, Nil) {
-  let needle_len = bit_array.byte_size(needle)
-  let haystack_len = bit_array.byte_size(haystack)
-  case needle_len {
-    0 -> Ok(from)
-    _ -> find_index_loop(haystack, needle, from, needle_len, haystack_len)
-  }
+  find_index_loop(haystack, needle, bit_array.byte_size(needle), from)
 }
 
 fn find_index_loop(
   haystack: BitArray,
   needle: BitArray,
+  needle_size: Int,
   from: Int,
-  needle_len: Int,
-  haystack_len: Int,
 ) -> Result(Int, Nil) {
-  case from + needle_len > haystack_len {
-    True -> Error(Nil)
-    False ->
-      case bit_array.slice(haystack, from, needle_len) {
-        Ok(window) ->
-          case window == needle {
-            True -> Ok(from)
-            False ->
-              find_index_loop(
-                haystack,
-                needle,
-                from + 1,
-                needle_len,
-                haystack_len,
-              )
-          }
-        Error(_) -> Error(Nil)
-      }
+  case bit_array.slice(haystack, from, needle_size) {
+    Error(Nil) -> Error(Nil)
+    Ok(window) if window == needle -> Ok(from)
+    Ok(_) -> find_index_loop(haystack, needle, needle_size, from + 1)
   }
 }
 
@@ -63,17 +43,12 @@ pub fn slice_or_empty(buf: BitArray, at: Int, length: Int) -> BitArray {
 
 /// Internal: Return the slice of `buf` from byte offset `from` to the end.
 pub fn drop(buf: BitArray, from: Int) -> BitArray {
-  let total = bit_array.byte_size(buf)
-  case from >= total {
-    True -> <<>>
-    False -> slice_or_empty(buf, from, total - from)
-  }
+  slice_or_empty(buf, from, bit_array.byte_size(buf) - from)
 }
 
 /// Internal: True when the last byte of `buf` is CR.
 pub fn ends_with_cr(buf: BitArray) -> Bool {
-  let size = bit_array.byte_size(buf)
-  size > 0 && bit_array.slice(buf, size - 1, 1) == Ok(<<13>>)
+  bit_array.slice(buf, bit_array.byte_size(buf) - 1, 1) == Ok(<<13>>)
 }
 
 /// Internal: True when `buf` starts with `prefix`.
