@@ -176,6 +176,24 @@ pub fn header_value_between_letters_is_kept_test() -> Nil {
   })
 }
 
+pub fn any_name_and_filename_round_trip_test() -> Nil {
+  metamon.forall(
+    generator.tuple2(joining_text_generator(), joining_text_generator()),
+    fn(input) {
+      let #(text, filename) = input
+      // The name must not be blank.
+      let name = text <> "\u{301}"
+      let assert Ok(part) =
+        multipartkit.new_file(name:, filename:, content_type: "a/b", body: <<>>)
+      assert multipartkit.name(part) == Some(name)
+      assert multipartkit.filename(part) == Some(filename)
+      let #(content_type, body) = multipartkit.encode_form([part])
+      assert multipartkit.parse(body, content_type, multipartkit.default_limits)
+        == Ok([part])
+    },
+  )
+}
+
 // ---------- part body preservation ----------
 
 pub fn add_field_body_is_utf8_of_value_test() -> Nil {

@@ -625,7 +625,7 @@ pub fn parse_content_disposition(
   value: String,
 ) -> Result(ContentDisposition, MultipartError) {
   let invalid = InvalidContentDisposition(value)
-  case text.read_token(text.skip_ows(string.to_graphemes(value))) {
+  case text.read_token(text.skip_ows(bit_array.from_string(value))) {
     #("", _) -> Error(invalid)
     #(token, rest) -> {
       use parameters <- result.try(

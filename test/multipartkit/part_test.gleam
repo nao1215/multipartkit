@@ -230,3 +230,22 @@ pub fn new_part_trims_spaces_and_tabs_only_test() {
   assert header_value_after_new_part(" a\tb ") == "a\tb"
   assert header_value_after_new_part("\u{a0}a\u{a0}") == "\u{a0}a\u{a0}"
 }
+
+pub fn allowed_content_types_ignores_ascii_case_only_test() {
+  let assert Ok(part) =
+    multipartkit.new_part([#("Content-Type", "Image/AZ[\u{301}Z\u{301}")], <<>>)
+  assert multipartkit.allowed_content_types(part, ["image/az[\u{301}z\u{301}"])
+    == Ok(part)
+  // `[` and `{`, and `@` and the backtick, differ as an upper case letter and
+  // its lower case one do. The Kelvin sign is no ASCII `k`.
+  use #(actual, allowed) <- list.each([
+    #("a/[", "a/{"),
+    #("a/@", "a/`"),
+    #("a/\u{212A}", "a/k"),
+    #("a/bc", "a/bd"),
+    #("a/bc", "a/bcd"),
+  ])
+  let assert Ok(part) = multipartkit.new_part([#("Content-Type", actual)], <<>>)
+  assert multipartkit.allowed_content_types(part, [allowed])
+    == Error(multipartkit.DisallowedContentType(actual))
+}
