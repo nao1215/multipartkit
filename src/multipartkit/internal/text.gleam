@@ -15,6 +15,54 @@ import gleam/result
 import gleam/set.{type Set}
 import gleam/string
 
+/// Read either a token or a quoted-string from the head of `input` and
+/// return `#(value, rest)`, with the quotes and escapes of a quoted-string
+/// removed.
+fn read_token_or_quoted(
+  input: BitArray,
+) -> Result(#(String, BitArray), QuotedFault) {
+  case input {
+    <<"\"":utf8, rest:bytes>> -> read_quoted_loop(rest, rest, 0, "")
+    _ ->
+      case read_token(input) {
+        #("", _) -> Error(QuotedSyntax)
+        token_and_rest -> Ok(token_and_rest)
+      }
+  }
+}
+
+/// `value` is what was read up to the last escape, and the `size` bytes from
+/// `start` to `remaining` follow it.
+fn read_quoted_loop(
+  start: BitArray,
+  remaining: BitArray,
+  size: Int,
+  value: String,
+) -> Result(#(String, BitArray), QuotedFault) {
+  case remaining {
+    <<"\"":utf8, rest:bytes>> -> Ok(#(value <> take(start, size), rest))
+    <<"\\":utf8, escaped:bytes>> ->
+      case escaped {
+        <<byte, rest:bytes>> ->
+          case is_quotable(byte) {
+            True ->
+              read_quoted_loop(escaped, rest, 1, value <> take(start, size))
+            False -> Error(QuotedPairInvalid)
+          }
+        _ -> Error(QuotedSyntax)
+      }
+    <<_, rest:bytes>> -> read_quoted_loop(start, rest, size + 1, value)
+    _ -> Error(QuotedSyntax)
+  }
+}
+
+/// Whether RFC 9110 §5.6.4 allows `\` before `byte` in a quoted-string: a
+/// tab, a space, printable ASCII or a byte outside ASCII, so no other control
+/// character.
+fn is_quotable(byte: Int) -> Bool {
+  byte == 0x09 || { byte >= 0x20 && byte != 0x7F }
+}
+
 /// Internal: Skip leading optional whitespace (spaces and tabs) per RFC 7230.
 pub fn skip_ows(input: BitArray) -> BitArray {
   case input {
@@ -81,54 +129,6 @@ pub fn is_alnum(byte: Int) -> Bool {
 pub type QuotedFault {
   QuotedSyntax
   QuotedPairInvalid
-}
-
-/// Read either a token or a quoted-string from the head of `input` and
-/// return `#(value, rest)`, with the quotes and escapes of a quoted-string
-/// removed.
-fn read_token_or_quoted(
-  input: BitArray,
-) -> Result(#(String, BitArray), QuotedFault) {
-  case input {
-    <<"\"":utf8, rest:bytes>> -> read_quoted_loop(rest, rest, 0, "")
-    _ ->
-      case read_token(input) {
-        #("", _) -> Error(QuotedSyntax)
-        token_and_rest -> Ok(token_and_rest)
-      }
-  }
-}
-
-/// `value` is what was read up to the last escape, and the `size` bytes from
-/// `start` to `remaining` follow it.
-fn read_quoted_loop(
-  start: BitArray,
-  remaining: BitArray,
-  size: Int,
-  value: String,
-) -> Result(#(String, BitArray), QuotedFault) {
-  case remaining {
-    <<"\"":utf8, rest:bytes>> -> Ok(#(value <> take(start, size), rest))
-    <<"\\":utf8, escaped:bytes>> ->
-      case escaped {
-        <<byte, rest:bytes>> ->
-          case is_quotable(byte) {
-            True ->
-              read_quoted_loop(escaped, rest, 1, value <> take(start, size))
-            False -> Error(QuotedPairInvalid)
-          }
-        _ -> Error(QuotedSyntax)
-      }
-    <<_, rest:bytes>> -> read_quoted_loop(start, rest, size + 1, value)
-    _ -> Error(QuotedSyntax)
-  }
-}
-
-/// Whether RFC 9110 §5.6.4 allows `\` before `byte` in a quoted-string: a
-/// tab, a space, printable ASCII or a byte outside ASCII, so no other control
-/// character.
-fn is_quotable(byte: Int) -> Bool {
-  byte == 0x09 || { byte >= 0x20 && byte != 0x7F }
 }
 
 /// Internal: Lowercase ASCII A-Z; preserve all other code points. Used in
