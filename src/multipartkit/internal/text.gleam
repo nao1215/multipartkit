@@ -8,7 +8,8 @@
 //// The readers take the input as a list of graphemes, from
 //// `string.to_graphemes`. On JavaScript each `string.pop_grapheme` copies the
 //// whole rest of the string, so popping one at a time takes time and memory
-//// quadratic in the length.
+//// quadratic in the length. A separator with a combining mark on it is not
+//// the separator, and no value can start with the mark, so it is an error.
 
 import gleam/bit_array
 import gleam/bool
@@ -44,15 +45,6 @@ fn read_token_loop(
         False -> #(acc, input)
       }
     [] -> #(acc, input)
-  }
-}
-
-/// Puts back what followed a separator in its grapheme, such as the combining
-/// mark in `=` and U+0301, which is part of the value.
-fn put_back(mark: String, rest: List(String)) -> List(String) {
-  case mark {
-    "" -> rest
-    _ -> [mark, ..rest]
   }
 }
 
@@ -226,10 +218,10 @@ fn next_parameter(
 ) -> Result(Option(#(#(String, String), List(String))), QuotedFault) {
   case skip_ows(input) {
     [] -> Ok(None)
-    [";" <> mark, ..rest] ->
-      case skip_ows(put_back(mark, rest)) {
+    [";", ..rest] ->
+      case skip_ows(rest) {
         [] -> Ok(None)
-        [";" <> _, ..] as rest -> next_parameter(rest, spaced_equals)
+        [";", ..] as rest -> next_parameter(rest, spaced_equals)
         rest -> parse_parameter(rest, spaced_equals) |> result.map(Some)
       }
     _ -> Error(QuotedSyntax)
@@ -248,10 +240,8 @@ fn parse_parameter(
     #("", _) -> Error(QuotedSyntax)
     #(key, rest) ->
       case skip(rest) {
-        ["=" <> mark, ..rest] -> {
-          use #(value, rest) <- result.try(
-            read_token_or_quoted(skip(put_back(mark, rest))),
-          )
+        ["=", ..rest] -> {
+          use #(value, rest) <- result.try(read_token_or_quoted(skip(rest)))
           Ok(#(#(key, value), rest))
         }
         _ -> Error(QuotedSyntax)
@@ -299,8 +289,8 @@ fn parse_media_type(
 ) -> Result(#(String, List(String)), Nil) {
   case read_token(input) {
     #("", _) -> Error(Nil)
-    #(type_, ["/" <> mark, ..rest]) ->
-      case read_token(put_back(mark, rest)) {
+    #(type_, ["/", ..rest]) ->
+      case read_token(rest) {
         #("", _) -> Error(Nil)
         #(subtype, tail) -> Ok(#(type_ <> "/" <> subtype, tail))
       }

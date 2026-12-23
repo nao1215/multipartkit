@@ -149,3 +149,19 @@ pub fn content_disposition_with_a_long_quoted_name_test() {
     multipartkit.parse_content_disposition("form-data; name=\"" <> name <> "\"")
   assert parsed.name == Some(name)
 }
+
+// Combining marks -------------------------------------------------------------
+
+pub fn separator_with_a_combining_mark_is_invalid_test() {
+  use value <- list.each([
+    "form-data;\u{301}", "form-data; name=\u{301}a", "form-data;\u{301}; name=a",
+    "form-data; name=\"a\";;\u{301}",
+  ])
+  assert multipartkit.parse_content_disposition(value)
+    == Error(multipartkit.InvalidContentDisposition(value))
+}
+
+pub fn space_with_a_combining_mark_is_not_trimmed_test() {
+  let assert Ok(part) = multipartkit.new_part([#("X", " \t \u{301}a \t")], <<>>)
+  assert multipartkit.headers(part) == [#("X", " \u{301}a")]
+}
