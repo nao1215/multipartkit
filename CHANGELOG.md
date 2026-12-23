@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-24
+
 ### Fixed
 
 - A header value could come back with its characters in a different order. It happened in `parse`, `stream.parse` and `new_part` when the value held a combining mark after a tab or an odd number of flag letters. `"a\t\u{301}b"` came back with the mark on the `b`.
