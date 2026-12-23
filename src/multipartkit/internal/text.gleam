@@ -60,8 +60,7 @@ fn is_alnum(grapheme: String) -> Bool {
   }
 }
 
-/// Internal: Fault categories returned by `read_token_or_quoted` and
-/// `parse_parameters`.
+/// Internal: Why `parse_parameters` failed.
 ///
 /// - `QuotedSyntax`: the quoted-string is malformed in a way that is
 ///   not a quoted-pair grammar violation (e.g. unterminated, missing
@@ -76,37 +75,23 @@ pub type QuotedFault {
   QuotedPairInvalid
 }
 
-/// Internal: Read either a token or a quoted-string from the head of
-/// `input` and return `#(value, rest)`, with the quotes and escapes of a
-/// quoted-string removed. The second character of a `quoted-pair` (`\X`)
-/// must be `HTAB`, `SP`, a `VCHAR` (`%x21-7E`) or `obs-text` (RFC 9110
-/// §5.6.4). Any other byte (NUL, CR, LF, other ASCII control bytes, or
-/// DEL) results in `Error(QuotedPairInvalid)`.
-pub fn read_token_or_quoted(
-  input: String,
-) -> Result(#(String, String), QuotedFault) {
-  case string.starts_with(input, "\"") {
-    True -> read_quoted_string_strict(input)
-    False -> {
-      let #(token, rest) = read_token(input)
-      case token {
-        "" -> Error(QuotedSyntax)
-        _ -> Ok(#(token, rest))
-      }
-    }
-  }
-}
-
-fn read_quoted_string_strict(
+/// Read either a token or a quoted-string from the head of `input` and
+/// return `#(value, rest)`, with the quotes and escapes of a quoted-string
+/// removed.
+fn read_token_or_quoted(
   input: String,
 ) -> Result(#(String, String), QuotedFault) {
   case string.pop_grapheme(input) {
-    Ok(#("\"", rest)) -> read_quoted_loop_strict(rest, "")
-    _ -> Error(QuotedSyntax)
+    Ok(#("\"", rest)) -> read_quoted_loop(rest, "")
+    _ ->
+      case read_token(input) {
+        #("", _) -> Error(QuotedSyntax)
+        token_and_rest -> Ok(token_and_rest)
+      }
   }
 }
 
-fn read_quoted_loop_strict(
+fn read_quoted_loop(
   input: String,
   acc: String,
 ) -> Result(#(String, String), QuotedFault) {
@@ -118,11 +103,11 @@ fn read_quoted_loop_strict(
         Error(_) -> Error(QuotedSyntax)
         Ok(#(escaped, after)) ->
           case is_valid_quoted_pair_second_char(escaped) {
-            True -> read_quoted_loop_strict(after, acc <> escaped)
+            True -> read_quoted_loop(after, acc <> escaped)
             False -> Error(QuotedPairInvalid)
           }
       }
-    Ok(#(grapheme, rest)) -> read_quoted_loop_strict(rest, acc <> grapheme)
+    Ok(#(grapheme, rest)) -> read_quoted_loop(rest, acc <> grapheme)
   }
 }
 
